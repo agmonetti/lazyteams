@@ -27,8 +27,8 @@ func TestUserCancelledLoginIsTheOnlyProfileClearingCondition(t *testing.T) {
 	}
 }
 
-// Drives the public run path with an injected browser: the persistent profile
-// must survive every failure that is not the user abandoning the first login.
+// Drives the public Playwright run path with an injected browser: the persistent
+// profile must survive every failure that is not the user abandoning the first login.
 func TestRunKeepsProfileUnlessUserCancelsFirstLogin(t *testing.T) {
 	oldArgs := os.Args
 	oldInstall, oldPlaywrightRun := runPlaywrightInstall, runPlaywrightRun
@@ -73,6 +73,8 @@ func TestRunKeepsProfileUnlessUserCancelsFirstLogin(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("LAZYTEAMS_CONFIG_DIR", "")
+			t.Setenv("LAZYTEAMS_AUTH_ENGINE", "")
 			sessionDir := filepath.Join(home, ".config", "lazyteams", "browser-session")
 			marker := filepath.Join(sessionDir, "cookies.sqlite")
 			if tc.existing {
@@ -98,7 +100,7 @@ func TestRunKeepsProfileUnlessUserCancelsFirstLogin(t *testing.T) {
 				}
 				return page, ctx, tc.flowErr
 			}
-			os.Args = []string{"lazyteams-auth"}
+			os.Args = []string{"lazyteams-auth", "--engine", "playwright"}
 			run()
 			_, err := os.Stat(marker)
 			if got := err == nil; got != tc.wantProfile {
@@ -110,22 +112,33 @@ func TestRunKeepsProfileUnlessUserCancelsFirstLogin(t *testing.T) {
 
 // An EDU token intercepted while an earlier job loaded Teams is still a
 // successful EDU renewal once the edu job validates and persists it.
+// Covers both Playwright's default order and chromedp's web_notif->edu->graph order.
 func TestBatchAcceptsCredentialInterceptedBeforeItsJob(t *testing.T) {
-	values := auth.TokenValues{}
-	err := runBatchJobSequence("web,edu", func() auth.TokenValues { return values }, func(job string) error {
-		if job == "web_notif" {
-			values.Web, values.Notif, values.EDU = "web", "notif", "edu"
-		}
-		return nil
-	}, func(job string, current auth.TokenValues, last map[string]string) (bool, error) {
-		if job == "edu" {
-			last["edu"] = current.EDU
-		} else {
-			last["web"], last["notif"] = current.Web, current.Notif
-		}
-		return true, nil
-	}, func() string { return "" })
-	if err != nil {
-		t.Fatalf("batch failed although every credential was persisted: %v", err)
+	for _, tc := range []struct {
+		name  string
+		order []string
+	}{
+		{"default_order", []string{"graph", "web_notif", "edu"}},
+		{"chromedp_order", []string{"web_notif", "edu", "graph"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := auth.TokenValues{}
+			err := runBatchJobSequenceOrdered("web,edu", tc.order, func() auth.TokenValues { return values }, func(job string) error {
+				if job == "web_notif" {
+					values.Web, values.Notif, values.EDU = "web", "notif", "edu"
+				}
+				return nil
+			}, func(job string, current auth.TokenValues, last map[string]string) (bool, error) {
+				if job == "edu" {
+					last["edu"] = current.EDU
+				} else {
+					last["web"], last["notif"] = current.Web, current.Notif
+				}
+				return true, nil
+			}, func() string { return "" })
+			if err != nil {
+				t.Fatalf("batch failed although every credential was persisted: %v", err)
+			}
+		})
 	}
 }

@@ -26,10 +26,15 @@ type ProfileLock struct {
 }
 
 func AcquireProfileLock(configDir string) (*ProfileLock, error) {
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
+	return AcquireProfileLockAt(filepath.Join(configDir, "browser-session.lock"))
+}
+
+// AcquireProfileLockAt acquires an advisory kernel lock at an explicit lock
+// file path so isolated engine/browser profiles can be locked independently.
+func AcquireProfileLockAt(path string) (*ProfileLock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	path := filepath.Join(configDir, "browser-session.lock")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

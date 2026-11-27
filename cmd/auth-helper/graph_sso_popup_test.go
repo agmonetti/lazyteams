@@ -15,6 +15,17 @@ import (
 // and close without ever showing an account card. That is a completed sign-in,
 // not a request for interaction; a popup that stays open on a challenge still is.
 func TestGraphSignInPopupThatCompletesByItselfStaysHeadless(t *testing.T) {
+	pw, err := playwright.Run()
+	if err != nil {
+		t.Skipf("playwright runtime unavailable: %v", err)
+	}
+	defer pw.Stop()
+	browser, err := pw.Firefox.Launch(playwright.BrowserTypeLaunchOptions{Headless: playwright.Bool(true)})
+	if err != nil {
+		t.Skipf("playwright firefox unavailable: %v", err)
+	}
+	defer browser.Close()
+
 	for _, tc := range []struct {
 		name, popup, want string
 	}{
@@ -39,19 +50,10 @@ func TestGraphSignInPopupThatCompletesByItselfStaysHeadless(t *testing.T) {
 			graphMicrosoftOrigin = server.URL + "/ms"
 			graphSignInSettleTimeout = 3e9
 			t.Cleanup(func() { graphMicrosoftOrigin, graphSignInSettleTimeout = oldOrigin, oldSettle })
-			pw, err := playwright.Run()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer pw.Stop()
-			browser, err := pw.Firefox.Launch(playwright.BrowserTypeLaunchOptions{Headless: playwright.Bool(true)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer browser.Close()
 
 			home := t.TempDir()
 			t.Setenv("HOME", home)
+			t.Setenv("LAZYTEAMS_CONFIG_DIR", "")
 			accPath := filepath.Join(home, ".config", "lazyteams", "graph-account")
 			if err := os.MkdirAll(filepath.Dir(accPath), 0700); err != nil {
 				t.Fatal(err)
@@ -63,6 +65,7 @@ func TestGraphSignInPopupThatCompletesByItselfStaysHeadless(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer p.Close()
 			if _, err := p.Goto(server.URL + "/graph"); err != nil {
 				t.Fatal(err)
 			}

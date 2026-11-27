@@ -3,6 +3,7 @@ package helpers
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // HomeDir returns the current user's home directory, falling back to
@@ -20,7 +21,12 @@ func HomeDir() string {
 	return ""
 }
 
-// ConfigDir returns the lazyteams config directory (~/.config/lazyteams).
+// ConfigDir returns the lazyteams config directory. When LAZYTEAMS_CONFIG_DIR
+// is set, it overrides the default (~/.config/lazyteams) to allow isolated
+// experimental or testing profiles.
 func ConfigDir() string {
+	if override := strings.TrimSpace(os.Getenv("LAZYTEAMS_CONFIG_DIR")); override != "" {
+		return filepath.Clean(override)
+	}
 	return filepath.Join(HomeDir(), ".config", "lazyteams")
 }

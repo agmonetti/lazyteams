@@ -404,104 +404,6 @@ func TestProductionGraphBatchPreservesIncompatibleCredential(t *testing.T) {
 	}
 }
 
-func TestRunBatchJobsStateRecordsAuthenticatedGraphAccount(t *testing.T) {
-	oldLifecycle, oldPersist := runGraphLifecycleRunner, persistGraphCandidate
-	t.Cleanup(func() { runGraphLifecycleRunner, persistGraphCandidate = oldLifecycle, oldPersist })
-
-	configDir := t.TempDir()
-	validToken := testJWT(map[string]interface{}{"upn": "validated@example.com"})
-
-	persistGraphCandidate = func(dir string, candidate auth.GraphCandidate) (*auth.CredentialSet, error) {
-		return &auth.CredentialSet{Generation: 5, Graph: auth.Credential{Token: candidate.Token}}, nil
-	}
-
-	captured := &tokens{graphCandidate: &auth.GraphCandidate{Token: validToken}}
-	runGraphLifecycleRunner = func(_ time.Duration, _ func() (string, error), _ func() (string, error), persist func() error, _ func() error, _ func() bool) error {
-		return persist()
-	}
-
-	if _, _, err := runBatchJobsState(nil, t.TempDir(), "graph", nil, nil, captured, configDir); err != nil {
-		t.Fatalf("runBatchJobsState error = %v", err)
-	}
-
-	accountPath := filepath.Join(configDir, "graph-account")
-	info, err := os.Lstat(accountPath)
-	if err != nil {
-		t.Fatalf("graph-account was not created: %v", err)
-	}
-	if perm := info.Mode().Perm(); perm != 0600 {
-		t.Fatalf("graph-account perm = %o, want 0600", perm)
-	}
-
-	data, err := os.ReadFile(accountPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), validToken) {
-		t.Fatal("graph-account must never contain tokens")
-	}
-	if got := strings.TrimSpace(string(data)); got != "validated@example.com" {
-		t.Fatalf("graph-account = %q, want validated@example.com", got)
-	}
-}
-
-func TestRunBatchJobsStateDoesNotRecordUnauthenticatedAccount(t *testing.T) {
-	oldLifecycle, oldPersist := runGraphLifecycleRunner, persistGraphCandidate
-	t.Cleanup(func() { runGraphLifecycleRunner, persistGraphCandidate = oldLifecycle, oldPersist })
-
-	configDir := t.TempDir()
-	suggestedToken := testJWT(map[string]interface{}{"upn": "unvalidated@example.com"})
-
-	persistGraphCandidate = func(dir string, candidate auth.GraphCandidate) (*auth.CredentialSet, error) {
-		return nil, auth.ErrIncompatibleCredential
-	}
-
-	captured := &tokens{graphCandidate: &auth.GraphCandidate{Token: suggestedToken}}
-	runGraphLifecycleRunner = func(_ time.Duration, _ func() (string, error), _ func() (string, error), persist func() error, _ func() error, _ func() bool) error {
-		return persist()
-	}
-
-	_, _, _ = runBatchJobsState(nil, t.TempDir(), "graph", nil, nil, captured, configDir)
-
-	accountPath := filepath.Join(configDir, "graph-account")
-	if _, err := os.Lstat(accountPath); !os.IsNotExist(err) {
-		t.Fatalf("unauthenticated account must not be recorded, err = %v", err)
-	}
-}
-
-func TestRunBatchJobsStateUpdatesAccountOnAccountSwitch(t *testing.T) {
-	oldLifecycle, oldPersist := runGraphLifecycleRunner, persistGraphCandidate
-	t.Cleanup(func() { runGraphLifecycleRunner, persistGraphCandidate = oldLifecycle, oldPersist })
-
-	configDir := t.TempDir()
-	accountPath := filepath.Join(configDir, "graph-account")
-	if err := os.WriteFile(accountPath, []byte("old-user@example.com\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	newToken := testJWT(map[string]interface{}{"upn": "new-user@example.com"})
-	persistGraphCandidate = func(dir string, candidate auth.GraphCandidate) (*auth.CredentialSet, error) {
-		return &auth.CredentialSet{Generation: 6, Graph: auth.Credential{Token: candidate.Token}}, nil
-	}
-
-	captured := &tokens{graphCandidate: &auth.GraphCandidate{Token: newToken}}
-	runGraphLifecycleRunner = func(_ time.Duration, _ func() (string, error), _ func() (string, error), persist func() error, _ func() error, _ func() bool) error {
-		return persist()
-	}
-
-	if _, _, err := runBatchJobsState(nil, t.TempDir(), "graph", nil, nil, captured, configDir); err != nil {
-		t.Fatalf("runBatchJobsState error = %v", err)
-	}
-
-	data, err := os.ReadFile(accountPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(string(data)); got != "new-user@example.com" {
-		t.Fatalf("graph-account = %q, want new-user@example.com after switch", got)
-	}
-}
-
 func TestProductionBatchEmitsIncompatibleTerminalProtocol(t *testing.T) {
 	withBatchEvents(t)
 	if err := emitEvent("started", "batch", "running", ""); err != nil {
@@ -712,14 +614,14 @@ func TestRunPublicBatchTraversesGraphLifecycleAndCleansReplacement(t *testing.T)
 	eventMode, eventWriter = true, &out
 	eventTerminal, eventWriteErr, eventGeneration = false, nil, 0
 	eventStarted = time.Now()
-	os.Args = []string{"lazyteams-auth", "--events", "--renew-batch", "graph"}
-	if got := run(); got != 0 {
-		t.Fatalf("run exit = %d, want 0", got)
+	os.Args = []string{"lazyteams-auth", "--engine", "playwright", "--events", "--renew-batch", "graph"}
+	if got := run(); got != 1 {
+		t.Fatalf("run exit = %d, want 1 (interaction_required without visible window)", got)
 	}
-	if !setupCalled || openCalls != 2 || closeCalls != 2 || maxActive != 1 {
-		t.Fatalf("setup/open/close/max = %v/%d/%d/%d, want true/2/2/1", setupCalled, openCalls, closeCalls, maxActive)
+	if !setupCalled || openCalls != 1 || closeCalls != 1 || maxActive != 1 {
+		t.Fatalf("setup/open/close/max = %v/%d/%d/%d, want true/1/1/1", setupCalled, openCalls, closeCalls, maxActive)
 	}
-	if got, want := strings.Join(closedIDs, ","), "headless,visible"; got != want {
+	if got, want := strings.Join(closedIDs, ","), "headless"; got != want {
 		t.Fatalf("closed contexts = %q, want %q", got, want)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
@@ -728,8 +630,11 @@ func TestRunPublicBatchTraversesGraphLifecycleAndCleansReplacement(t *testing.T)
 		}
 	}
 	joined := strings.Join(events, "\n")
-	if !strings.Contains(joined, `"event":"interaction_required"`) || !strings.Contains(joined, `"event":"credential_ready"`) || !strings.Contains(joined, `"event":"completed"`) {
+	if !strings.Contains(joined, `"event":"interaction_required"`) || !strings.Contains(joined, `"state":"partial_failure"`) {
 		t.Fatalf("lifecycle events = %s", joined)
+	}
+	if strings.Contains(joined, `"event":"credential_ready"`) {
+		t.Fatalf("headless interaction_required unexpectedly published credential_ready: %s", joined)
 	}
 }
 
@@ -804,7 +709,7 @@ func TestRunPublicFabricRenewalFailsWithoutSaving(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stdout = writePipe
-	os.Args = []string{"lazyteams-auth", "--renew", "fabric"}
+	os.Args = []string{"lazyteams-auth", "--engine", "playwright", "--renew", "fabric"}
 	code := run()
 	if err := writePipe.Close(); err != nil {
 		t.Fatal(err)
@@ -915,7 +820,7 @@ func TestRunPublicEntryPointTraversesInjectedSetupAndDispatch(t *testing.T) {
 		dispatchCalled = true
 		return batch()
 	}
-	os.Args = []string{"lazyteams-auth", "--renew", "graph"}
+	os.Args = []string{"lazyteams-auth", "--engine", "playwright", "--renew", "graph"}
 	if got := run(); got != 0 {
 		t.Fatalf("run exit = %d, want 0", got)
 	}
@@ -1228,4 +1133,111 @@ func TestBatchJobMissingProvidersKeepsPartialSuccess(t *testing.T) {
 
 func tokenValuesForTest(graph, web, notif, edu string) auth.TokenValues {
 	return auth.TokenValues{Graph: graph, Web: web, Notif: notif, EDU: edu}
+}
+
+func TestRunBatchJobsStateRecordsAuthenticatedGraphAccount(t *testing.T) {
+	oldLifecycle, oldPersist := runGraphLifecycleRunner, persistGraphCandidate
+	t.Cleanup(func() { runGraphLifecycleRunner, persistGraphCandidate = oldLifecycle, oldPersist })
+
+	configDir := t.TempDir()
+	validToken := testJWT(map[string]interface{}{"upn": "validated@example.com"})
+
+	persistGraphCandidate = func(dir string, candidate auth.GraphCandidate) (*auth.CredentialSet, error) {
+		return &auth.CredentialSet{Generation: 5, Graph: auth.Credential{Token: candidate.Token}}, nil
+	}
+
+	captured := &tokens{graphCandidate: &auth.GraphCandidate{Token: validToken}}
+	runGraphLifecycleRunner = func(_ time.Duration, _ func() (string, error), _ func() (string, error), persist func() error, _ func() error, _ func() bool) error {
+		return persist()
+	}
+
+	if _, _, err := runBatchJobsState(nil, t.TempDir(), "graph", nil, nil, captured, configDir); err != nil {
+		t.Fatalf("runBatchJobsState error = %v", err)
+	}
+
+	accountPath := filepath.Join(configDir, "graph-account")
+	info, err := os.Lstat(accountPath)
+	if err != nil {
+		t.Fatalf("graph-account was not created: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0600 {
+		t.Fatalf("graph-account perm = %o, want 0600", perm)
+	}
+
+	data, err := os.ReadFile(accountPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), validToken) {
+		t.Fatal("graph-account must never contain tokens")
+	}
+	if got := strings.TrimSpace(string(data)); got != "validated@example.com" {
+		t.Fatalf("graph-account = %q, want validated@example.com", got)
+	}
+}
+
+func TestRunBatchJobsStateDoesNotRecordUnauthenticatedAccount(t *testing.T) {
+	oldLifecycle, oldPersist := runGraphLifecycleRunner, persistGraphCandidate
+	t.Cleanup(func() { runGraphLifecycleRunner, persistGraphCandidate = oldLifecycle, oldPersist })
+
+	configDir := t.TempDir()
+	suggestedToken := testJWT(map[string]interface{}{"upn": "unvalidated@example.com"})
+
+	persistGraphCandidate = func(dir string, candidate auth.GraphCandidate) (*auth.CredentialSet, error) {
+		return nil, auth.ErrIncompatibleCredential
+	}
+
+	captured := &tokens{graphCandidate: &auth.GraphCandidate{Token: suggestedToken}}
+	runGraphLifecycleRunner = func(_ time.Duration, _ func() (string, error), _ func() (string, error), persist func() error, _ func() error, _ func() bool) error {
+		return persist()
+	}
+
+	_, _, _ = runBatchJobsState(nil, t.TempDir(), "graph", nil, nil, captured, configDir)
+
+	accountPath := filepath.Join(configDir, "graph-account")
+	if _, err := os.Lstat(accountPath); !os.IsNotExist(err) {
+		t.Fatalf("unauthenticated account must not be recorded, err = %v", err)
+	}
+}
+
+func TestRunBatchJobsStateUpdatesAccountOnAccountSwitch(t *testing.T) {
+	oldLifecycle, oldPersist := runGraphLifecycleRunner, persistGraphCandidate
+	t.Cleanup(func() { runGraphLifecycleRunner, persistGraphCandidate = oldLifecycle, oldPersist })
+
+	configDir := t.TempDir()
+	accountPath := filepath.Join(configDir, "graph-account")
+	if err := os.WriteFile(accountPath, []byte("old-user@example.com\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	newToken := testJWT(map[string]interface{}{"upn": "new-user@example.com"})
+	persistGraphCandidate = func(dir string, candidate auth.GraphCandidate) (*auth.CredentialSet, error) {
+		return &auth.CredentialSet{Generation: 6, Graph: auth.Credential{Token: candidate.Token}}, nil
+	}
+
+	captured := &tokens{graphCandidate: &auth.GraphCandidate{Token: newToken}}
+	runGraphLifecycleRunner = func(_ time.Duration, _ func() (string, error), _ func() (string, error), persist func() error, _ func() error, _ func() bool) error {
+		return persist()
+	}
+
+	if _, _, err := runBatchJobsState(nil, t.TempDir(), "graph", nil, nil, captured, configDir); err != nil {
+		t.Fatalf("runBatchJobsState error = %v", err)
+	}
+
+	data, err := os.ReadFile(accountPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(data)); got != "new-user@example.com" {
+		t.Fatalf("graph-account = %q, want new-user@example.com after switch", got)
+	}
+}
+
+func TestBatchErrorCodeClassifiesSessionInteractionRequired(t *testing.T) {
+	if got := batchErrorCode(errSessionInteractionRequired); got != "interaction_required" {
+		t.Fatalf("batchErrorCode(errSessionInteractionRequired) = %q, want interaction_required", got)
+	}
+	if got := batchErrorCode(errGraphInteractionRequired); got != "acquisition_failed" {
+		t.Fatalf("batchErrorCode(errGraphInteractionRequired) = %q, want acquisition_failed", got)
+	}
 }

@@ -25,7 +25,7 @@ type AuthProcess struct {
 // StartAuthProcess isolates cmd from other browser sessions and starts its
 // timeout immediately, independently of when the UI executes its wait command.
 // A zero timeout allows interactive login until Close is called. Nil output
-// streams use the OS null device, not pipes that a Playwright child can retain.
+// streams use the OS null device, not pipes that a browser child can retain.
 func StartAuthProcess(cmd *exec.Cmd, timeout time.Duration) (*AuthProcess, error) {
 	return startAuthProcess(cmd, timeout, authProcessGrace)
 }
@@ -66,7 +66,7 @@ func (p *AuthProcess) run(cmd *exec.Cmd, tree *authProcessTree, timeout, grace t
 	}
 	select {
 	case p.err = <-waitDone:
-		// Even successful helpers must not leave a Playwright driver behind.
+		// Even successful helpers must not leave browser/driver descendants behind.
 		tree.kill()
 	case <-deadline:
 		// The deadline is a hard bound, not the start of another unbounded

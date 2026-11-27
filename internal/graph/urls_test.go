@@ -1,6 +1,13 @@
 package graph
 
-import "testing"
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/agmonetti/lazyteams/internal/auth"
+)
 
 func TestValidateMicrosoftURL(t *testing.T) {
 	valid := []string{
@@ -57,5 +64,54 @@ func TestValidateMediaURL(t *testing.T) {
 		if err := validateMediaURL(u); err == nil {
 			t.Errorf("validateMediaURL(%q) = nil, want error", u)
 		}
+	}
+}
+
+func TestParseLoopbackFixtureURLOnlyAcceptsLocalHTTP(t *testing.T) {
+	for _, ok := range []string{
+		"http://127.0.0.1:18080",
+		"http://localhost:18080",
+		"http://[::1]:18080",
+	} {
+		if parseLoopbackFixtureURL(ok) == nil {
+			t.Errorf("parseLoopbackFixtureURL(%q) = nil, want parsed URL", ok)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"https://127.0.0.1:18080",
+		"http://example.com:18080",
+		"http://10.0.0.1:18080",
+		"http://user@127.0.0.1:18080",
+		"http://127.0.0.1.evil.example:18080",
+	} {
+		if got := parseLoopbackFixtureURL(bad); got != nil {
+			t.Errorf("parseLoopbackFixtureURL(%q) = %v, want nil", bad, got)
+		}
+	}
+
+	// End-to-end check: LAZYTEAMS_FIXTURE_API_URL routes EDU validation strictly to loopback.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Fixture-Original-Host") != "assignments.edu.cloud.microsoft" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer valid-edu" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, `{"value":[]}`)
+	}))
+	defer srv.Close()
+
+	t.Setenv("LAZYTEAMS_FIXTURE_API_URL", srv.URL)
+	goodClient := NewClient(&auth.CredentialSet{EDU: auth.Credential{Token: "valid-edu"}})
+	if _, err := goodClient.FetchAssignments(); err != nil {
+		t.Fatalf("FetchAssignments with valid fixture token = %v, want nil", err)
+	}
+	badClient := NewClient(&auth.CredentialSet{EDU: auth.Credential{Token: "bad-edu"}})
+	if _, err := badClient.FetchAssignments(); err == nil {
+		t.Fatal("FetchAssignments with invalid fixture token succeeded, want 401 error")
 	}
 }

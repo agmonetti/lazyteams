@@ -72,6 +72,7 @@ func testJWT(claims map[string]interface{}) string {
 func TestRememberGraphAccount(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("LAZYTEAMS_CONFIG_DIR", "")
 	configDir := filepath.Join(home, ".config", "lazyteams")
 
 	token1 := testJWT(map[string]interface{}{"upn": "alice@contoso.com"})
