@@ -23,6 +23,11 @@ func TestCompare(t *testing.T) {
 		{"v2.0.0", "dev", 1},
 		{"v1.0.0-beta", "v1.0.0", 0}, // suffixes are ignored
 		{"v1.0.0", "v1.0.0-beta", 0},
+		{"v0.2.0-dev", "v0.1.6", 1}, // dev build ahead of latest stable must not suggest downgrade
+		{"v0.1.6", "v0.2.0-dev", -1},
+		{"v0.2.0-dev", "v0.2.0", 0},
+		{"v0.2.0-dev", "v0.2.1", -1},
+		{"v0.2.0+meta", "v0.1.6", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.a+"_vs_"+tt.b, func(t *testing.T) {
