@@ -2,6 +2,7 @@
 lazyteams
 lazyteams-auth
 *.exe
+.dev-bin/
 
 # Go build / test artifacts
 coverage.out
