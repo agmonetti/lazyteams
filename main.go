@@ -9,10 +9,104 @@ import (
 
 	"github.com/agmonetti/lazyteams/internal/auth"
 	"github.com/agmonetti/lazyteams/internal/graph"
+	"github.com/agmonetti/lazyteams/internal/helpers"
 	"github.com/agmonetti/lazyteams/internal/ui"
 	"github.com/agmonetti/lazyteams/internal/version"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+// applyCLIAuthFlags validates CLI/env auth overrides and applies temporary
+// CLI overrides to the current process environment without touching prefs.json.
+func applyCLIAuthFlags(args []string) error {
+	var cliEngine, cliBrowser, cliBrowserPath string
+	var hasEngine, hasBrowser, hasBrowserPath bool
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--engine":
+			if i+1 >= len(args) {
+				return fmt.Errorf("missing value for --engine (expected %q or %q)", helpers.AuthEngineChromedp, helpers.AuthEnginePlaywright)
+			}
+			i++
+			cliEngine = args[i]
+			hasEngine = true
+		case strings.HasPrefix(arg, "--engine="):
+			cliEngine = strings.TrimPrefix(arg, "--engine=")
+			hasEngine = true
+		case arg == "--browser":
+			if i+1 >= len(args) {
+				return fmt.Errorf("missing value for --browser (expected auto, chrome, chromium, edge, brave, or firefox)")
+			}
+			i++
+			cliBrowser = args[i]
+			hasBrowser = true
+		case strings.HasPrefix(arg, "--browser="):
+			cliBrowser = strings.TrimPrefix(arg, "--browser=")
+			hasBrowser = true
+		case arg == "--browser-path":
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" {
+				return fmt.Errorf("missing value for --browser-path")
+			}
+			i++
+			cliBrowserPath = strings.TrimSpace(args[i])
+			hasBrowserPath = true
+		case strings.HasPrefix(arg, "--browser-path="):
+			cliBrowserPath = strings.TrimSpace(strings.TrimPrefix(arg, "--browser-path="))
+			if cliBrowserPath == "" {
+				return fmt.Errorf("missing value for --browser-path")
+			}
+			hasBrowserPath = true
+		}
+	}
+
+	effectiveEngine := ""
+	if hasEngine {
+		eng, err := helpers.ValidateAuthEngine(cliEngine)
+		if err != nil {
+			return err
+		}
+		effectiveEngine = eng
+	} else if envEng := strings.TrimSpace(os.Getenv("LAZYTEAMS_AUTH_ENGINE")); envEng != "" {
+		eng, err := helpers.ValidateAuthEngine(envEng)
+		if err != nil {
+			return err
+		}
+		effectiveEngine = eng
+	}
+
+	effectiveBrowser := ""
+	if hasBrowser {
+		brw, err := helpers.ValidateAuthBrowser(cliBrowser)
+		if err != nil {
+			return err
+		}
+		effectiveBrowser = brw
+	} else if envBrw := strings.TrimSpace(os.Getenv("LAZYTEAMS_AUTH_BROWSER")); envBrw != "" {
+		brw, err := helpers.ValidateAuthBrowser(envBrw)
+		if err != nil {
+			return err
+		}
+		effectiveBrowser = brw
+	}
+
+	if effectiveEngine != "" && effectiveBrowser != "" {
+		if err := helpers.ValidateEngineBrowser(effectiveEngine, effectiveBrowser); err != nil {
+			return err
+		}
+	}
+
+	if hasEngine {
+		_ = os.Setenv("LAZYTEAMS_AUTH_ENGINE", effectiveEngine)
+	}
+	if hasBrowser {
+		_ = os.Setenv("LAZYTEAMS_AUTH_BROWSER", effectiveBrowser)
+	}
+	if hasBrowserPath {
+		_ = os.Setenv("LAZYTEAMS_BROWSER_PATH", cliBrowserPath)
+	}
+	return nil
+}
 
 var runRestart = version.Restart
 
@@ -40,10 +134,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Handle --help, --version, --update and --debug flags
+	// Handle --help, --version, --update, --debug, and auth engine override flags
 	debugMode := false
 	doUpdate := false
-	for _, arg := range os.Args[1:] {
+	args := os.Args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--version" || arg == "-v" {
 			fmt.Println(version.Version)
 			os.Exit(0)
@@ -51,20 +147,32 @@ func main() {
 		if arg == "--update" {
 			doUpdate = true
 		}
+		if arg == "--engine" || arg == "--browser" || arg == "--browser-path" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--engine=") || strings.HasPrefix(arg, "--browser=") || strings.HasPrefix(arg, "--browser-path=") {
+			continue
+		}
 		if arg == "--help" || arg == "-h" {
 			fmt.Print(`lazyteams — Microsoft Teams Terminal UI
 
 USAGE:
   ./lazyteams                         Start the TUI
+  ./lazyteams --engine playwright     Start with Playwright auth engine (default: chromedp)
+  ./lazyteams --browser <name>        Override browser (auto|chrome|chromium|edge|brave|firefox)
+  ./lazyteams --browser-path <path>   Override browser executable path
   ./lazyteams --help                  Show this help
   ./lazyteams --version               Show the build version
   ./lazyteams --debug                 Enable detailed auth-helper logging
   ./lazyteams --update                Check for and install the latest release
 
-AUTH (run ./lazyteams-auth):
-  ./lazyteams-auth                    Full token capture (first run)
+AUTH (press Ctrl+L inside the TUI, or run ./lazyteams-auth):
+  ./lazyteams-auth                    Full token capture (chromedp default)
+  ./lazyteams-auth --engine playwright Use opt-in Playwright Firefox engine
+  ./lazyteams-auth --list-browsers    List detected browsers and active engine
   ./lazyteams-auth --renew graph      Renew MS Graph token (headless first)
-  ./lazyteams-auth --renew fabric     Renew Fabric token (opens browser)
+  ./lazyteams-auth --renew fabric     Renew Fabric token (Stage 7B closed)
   ./lazyteams-auth --renew web        Renew Teams Web token (headless)
   ./lazyteams-auth --renew edu        Renew EDU/Assignments token (headless)
   ./lazyteams-auth --renew notif      Renew Notifications token (headless)
@@ -74,11 +182,12 @@ AUTH (run ./lazyteams-auth):
   ./lazyteams-auth --clear-session    Delete browser session (forces re-login)
   ./lazyteams-auth --clear-tokens     Delete saved tokens
 
-CONFIG FILES:
+CONFIG FILES (override base dir with LAZYTEAMS_CONFIG_DIR):
   Tokens:   ~/.config/lazyteams/tokens.env        (Linux/macOS)
             %APPDATA%\lazyteams\tokens.env         (Windows)
   Prefs:    ~/.config/lazyteams/prefs.json
-  Session:  ~/.config/lazyteams/browser-session/
+  Sessions: ~/.config/lazyteams/sessions/         (chromedp)
+            ~/.config/lazyteams/browser-session/  (playwright)
 
 UPDATE:
   ./lazyteams --update              Download the latest release (TUI and
@@ -88,9 +197,9 @@ UPDATE:
                                     before replacing anything.
 
 NOTES:
-  - On first run, a browser window opens for Microsoft login.
+  - Press Ctrl+L inside the TUI to sign in, renew tokens, or switch auth engine.
   - Tokens expire periodically and are renewed automatically.
-  - TEAMS_FABRIC_TOKEN requires manual capture via a Private Channel.
+  - TEAMS_FABRIC_TOKEN remains disabled (Stage 7B).
   - On Windows, use Windows Terminal for full emoji and Unicode support.
   - New accounts may need to consent to Chat.ReadBasic in Graph Explorer.
     See: https://developer.microsoft.com/en-us/graph/graph-explorer
@@ -105,6 +214,11 @@ NOTES:
 
 	if doUpdate {
 		os.Exit(runUpdate())
+	}
+
+	if err := applyCLIAuthFlags(args); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 
 	credentials, err := auth.LoadCredentialSet()

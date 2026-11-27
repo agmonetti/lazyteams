@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"github.com/agmonetti/lazyteams/internal/graph"
+	"github.com/agmonetti/lazyteams/internal/helpers"
 	"github.com/agmonetti/lazyteams/internal/teams"
 	"github.com/agmonetti/lazyteams/internal/ui/components/directorypicker"
 	"strings"
@@ -39,6 +40,7 @@ func (m Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		{m.showCreateChannelPopup, m.handleCreateChannelPopup},
 		{m.showNewDMPopup, m.handleNewDMPopup},
 		{m.showPresenceMenu, m.handlePresenceMenu},
+		{m.showAuthMenu, m.handleAuthMenu},
 		{m.showCreateFolderPopup, m.handleCreateFolderPopup},
 		{m.showDeleteFilePopup, m.handleDeleteFilePopup},
 		{m.confirmingDownload, m.handleConfirmingDownload},
@@ -78,6 +80,20 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "p":
 		m.showPresenceMenu = !m.showPresenceMenu
 		m.presenceCursor = 0
+
+	case "ctrl+l":
+		m.showAuthMenu = !m.showAuthMenu
+		m.authMenuCursor = 0
+		m.authStatusNotice = ""
+		if m.showAuthMenu {
+			m.refreshSilentRenewalStatus()
+			effective, source := effectiveAuthEngine(m.prefs)
+			if source == "default" && invalidPrefsAuthEngine(m.prefs) != "" {
+				m.authStatusNotice = "Invalid auth_engine in prefs.json ignored; using chromedp."
+			} else if err := helpers.ValidateEngineBrowser(effective, effectiveAuthBrowser(m.prefs)); err != nil {
+				m.authStatusNotice = fmt.Sprintf("Warning: %v", err)
+			}
+		}
 
 	case "n":
 		if m.workspace == WorkspaceDMs {

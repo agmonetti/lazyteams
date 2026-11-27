@@ -305,30 +305,93 @@ var authHelperExecutable = func() (string, error) {
 	return version.ResolveAuthHelperPath(selfExe)
 }
 
+// authHelperEngineArgs propagates user preferences to lazyteams-auth whenever
+// environment variables (or CLI overrides mapped to env) do not take precedence.
+func authHelperEngineArgs(p Preferences) []string {
+	var args []string
+	if strings.TrimSpace(os.Getenv("LAZYTEAMS_AUTH_ENGINE")) == "" {
+		if engine, ok := helpers.NormalizeAuthEngine(p.AuthEngine); ok {
+			args = append(args, "--engine", engine)
+		}
+	}
+	if strings.TrimSpace(os.Getenv("LAZYTEAMS_AUTH_BROWSER")) == "" {
+		if browser, ok := helpers.NormalizeAuthBrowser(p.AuthBrowser); ok {
+			args = append(args, "--browser", browser)
+		}
+	}
+	if strings.TrimSpace(os.Getenv("LAZYTEAMS_BROWSER_PATH")) == "" {
+		if browserPath := strings.TrimSpace(p.BrowserPath); browserPath != "" {
+			args = append(args, "--browser-path", browserPath)
+		}
+	}
+	return args
+}
+
+type eofCloseReader struct{ r io.ReadCloser }
+
+func (e eofCloseReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil {
+		_ = e.r.Close()
+	}
+	return n, err
+}
+
 func authHelperBatch(m *Model, jobs []string) tea.Cmd {
+	return authHelperBatchWithFlags(m, jobs, "--headless")
+}
+
+func authHelperBatchWithFlags(m *Model, jobs []string, extraFlags ...string) tea.Cmd {
 	authHelper, err := authHelperExecutable()
 	if err != nil {
 		return func() tea.Msg { return tokenRenewedMsg{tokenType: "batch", err: err} }
 	}
+	args := []string{"--events", "--renew-batch", strings.Join(jobs, ",")}
+	args = append(args, authHelperEngineArgs(m.prefs)...)
+	args = append(args, extraFlags...)
+	if m.debug {
+		args = append(args, "--debug")
+	}
 	// #nosec G204 -- authHelper is derived from the current executable and jobs are normalized flags.
 	//nolint:gosec -- the executable is the sibling helper of this binary.
 	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
-	cmd := exec.Command(authHelper, "--events", "--renew-batch", strings.Join(jobs, ","))
+	cmd := exec.Command(authHelper, args...)
 	// An OS pipe (not StdoutPipe) keeps event reading independent of Wait, so
-	// the terminal event is never lost to process cleanup. Stderr stays nil:
-	// an io.Discard writer creates a pipe that Playwright children can hold open.
-	stdout, stdoutWriter, err := os.Pipe()
+	// the terminal event is never lost to process cleanup. Stderr stays nil
+	// unless --debug is active: an io.Discard writer creates a pipe that
+	// surviving browser/driver children can hold open.
+	stdoutRead, stdoutWrite, err := os.Pipe()
 	if err != nil {
 		return func() tea.Msg { return tokenRenewedMsg{tokenType: "batch", err: err} }
 	}
-	cmd.Stdout = stdoutWriter
+	cmd.Stdout = stdoutWrite
+	var logFile *os.File
+	if m.debug {
+		if mkErr := os.MkdirAll(helpers.ConfigDir(), 0o700); mkErr == nil {
+			if f, openErr := os.OpenFile(filepath.Join(helpers.ConfigDir(), "auth-helper.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); openErr == nil {
+				logFile = f
+				cmd.Stderr = f
+			}
+		}
+	}
 	if m.renewal == nil {
 		m.renewal = &renewalOwner{}
 	}
-	process, err := m.renewal.start(cmd, batchRenewalTimeout(jobs))
-	stdoutWriter.Close()
+	timeout := batchRenewalTimeout(jobs)
+	for _, flag := range extraFlags {
+		if flag == "--show" {
+			// Interactive login waits for the user until closed.
+			timeout = 0
+			break
+		}
+	}
+	process, err := m.renewal.start(cmd, timeout)
+	_ = stdoutWrite.Close()
 	if err != nil {
-		stdout.Close()
+		_ = stdoutRead.Close()
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 		return func() tea.Msg { return tokenRenewedMsg{tokenType: "batch", err: err} }
 	}
 	m.batchProcess = process
@@ -352,14 +415,18 @@ func authHelperBatch(m *Model, jobs []string) tea.Cmd {
 	}
 	m.batchDraining = false
 	m.batchStreamErr = nil
-	m.batchEventScanner = bufio.NewScanner(stdout)
+	m.batchEventScanner = bufio.NewScanner(eofCloseReader{r: stdoutRead})
 	m.batchEventScanner.Buffer(make([]byte, 4096), 64*1024)
 	wait := make(chan error, 1)
 	m.batchEventWait = wait
 	go func() {
-		// Wait returns once the helper's process group is gone, which is also
-		// what ends the event stream for the reader.
-		wait <- process.Wait()
+		// Wait returns once the helper's process group / Job Object is gone,
+		// which also ends the event stream for the reader.
+		waitErr := process.Wait()
+		if logFile != nil {
+			_ = logFile.Close()
+		}
+		wait <- waitErr
 	}()
 	return readBatchEventCmd(m)
 }
@@ -519,6 +586,7 @@ func authHelperRenewal(m *Model, expiredToken string) tea.Cmd {
 	}
 
 	args := authHelperRenewalArgs(expiredToken)
+	args = append(args, authHelperEngineArgs(m.prefs)...)
 	if m.debug {
 		args = append(args, "--debug")
 	}
@@ -1022,6 +1090,9 @@ func openAttachmentsCmd(client *graph.Client, attachments []graph.Attachment) te
 			return downloadDoneMsg{results: []string{"✗ " + err.Error()}}
 		}
 		tmpDir := filepath.Join(os.TempDir(), "lazyteams-attachments")
+		if strings.TrimSpace(os.Getenv("LAZYTEAMS_CONFIG_DIR")) != "" {
+			tmpDir = filepath.Join(helpers.ConfigDir(), "tmp-attachments")
+		}
 		os.MkdirAll(tmpDir, 0700)
 
 		for _, att := range attachments {

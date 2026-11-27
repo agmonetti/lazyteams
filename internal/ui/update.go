@@ -200,7 +200,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tokenRenewFailures = nil
 			m.tokenRenewErr = ""
 		}
+		generation := m.credentialGeneration()
 		for _, tokenType := range msg.expired {
+			markRenewalAttempt(&m, tokenType, generation)
 			enqueueTokenRenewal(&m, tokenType)
 		}
 		return m, startNextTokenRenewal(&m)
@@ -314,13 +316,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.assignLoaded = true
 				m.assignErr = fmt.Errorf("EDU token renewal failed: %s", msg.event.ErrorCode)
 			}
+			if _, ok := m.renewalAttemptGeneration[msg.event.Provider]; !ok {
+				markRenewalAttempt(&m, msg.event.Provider, m.credentialGeneration())
+			}
 			m.setCapability(msg.event.Provider, capabilityStateForError(fmt.Errorf("%s", msg.event.ErrorCode)))
 			recordBatchRenewalOutcome(&m, msg.event.Provider, msg.event.Generation, msg.event.ErrorCode)
 			return m, readBatchEventCmd(&m)
 		}
 		if msg.event.Event == "interaction_required" {
 			m.setCapability(msg.event.Provider, CapabilityInteractionNeeded)
+			if msg.event.Provider == "edu" {
+				m.eduRenewalPending = false
+				m.assignLoaded = true
+				m.assignErr = fmt.Errorf("EDU sign-in required — press Ctrl+L")
+			}
+			engine, _ := effectiveAuthEngine(m.prefs)
+			m.interactionEngine = engine
+			if _, ok := m.renewalAttemptGeneration[msg.event.Provider]; !ok {
+				markRenewalAttempt(&m, msg.event.Provider, m.credentialGeneration())
+			}
+			if m.renewalFailureGeneration == nil {
+				m.renewalFailureGeneration = make(map[string]uint64)
+			}
+			m.renewalFailureGeneration[msg.event.Provider] = m.credentialGeneration()
 			clearRenewalRetryable(&m, msg.event.Provider, msg.event.Generation)
+			m.refreshSilentRenewalStatus()
 			return m, readBatchEventCmd(&m)
 		}
 		if msg.event.Event == "completed" || msg.event.Event == "cancelled" {
@@ -350,6 +370,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Per-provider events carry retry semantics. The aggregate process
 				// error must never guess one cause for every requested provider.
 				m.tokenRenewErr = msg.err.Error()
+			} else {
+				if len(m.tokenRenewFailures) == 0 {
+					m.tokenRenewErr = ""
+				}
+				if !m.hasInteractionBlockFor("") {
+					m.interactionEngine = ""
+				}
 			}
 			// Providers queued while this batch ran still need their renewal.
 			if m.batchJobs == nil {
@@ -359,6 +386,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				finishTokenRenewal(&m, job)
 			}
 			m.batchJobs = nil
+			m.refreshSilentRenewalStatus()
 			if next := startNextTokenRenewal(&m); next != nil {
 				return m, next
 			}
@@ -431,7 +459,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.tokenRenewErr = err.Error()
 				return m, abortBatchStream(&m, err)
 			}
-			m.setCapability(provider, CapabilityReady)
+			if provider != "edu" {
+				m.setCapability(provider, CapabilityReady)
+				m.tokenRenewFailures = removeString(m.tokenRenewFailures, provider)
+			}
+			delete(m.renewalFailureGeneration, provider)
+			if !m.hasInteractionBlockFor("") {
+				m.interactionEngine = ""
+			}
+			m.refreshSilentRenewalStatus()
 			cmds := reloadProviderDataCmds(&m, provider)
 			if renewal := scheduleNextRenewal(&m, time.Now()); renewal != nil {
 				cmds = append(cmds, renewal)
@@ -911,6 +947,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(m.tokenRenewFailures) == 0 {
 				m.tokenRenewErr = ""
 			}
+			if !m.hasInteractionBlockFor("") {
+				m.interactionEngine = ""
+			}
+			m.refreshSilentRenewalStatus()
 		}
 		return m, nil
 
@@ -929,6 +969,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !containsString(m.tokenRenewFailures, "edu") {
 				m.tokenRenewFailures = append(m.tokenRenewFailures, "edu")
 			}
+			m.refreshSilentRenewalStatus()
 			return m, nil
 		}
 		if is401(msg.err) {
@@ -1587,6 +1628,44 @@ func enqueueTokenRenewal(m *Model, tokenType string) {
 }
 
 var startBatchRenewal = authHelperBatch
+var startInteractiveAuth = func(m *Model, jobs []string) tea.Cmd {
+	return authHelperBatchWithFlags(m, jobs, "--show")
+}
+
+func startManualAuthBatch(m *Model, jobs []string, interactive bool) tea.Cmd {
+	if m.tokenRenewing || len(jobs) == 0 {
+		return nil
+	}
+	m.tokenRenewErr = ""
+	m.tokenRenewalQueue = append([]string(nil), jobs...)
+	m.batchJobs = append([]string(nil), jobs...)
+	m.tokenRenewing = true
+	if interactive {
+		m.tokenRenewingType = "login"
+	} else {
+		m.tokenRenewingType = jobs[0]
+	}
+	m.tokenRenewalFrame = 0
+	if containsString(jobs, "edu") {
+		m.assignGeneration++
+	}
+	// Reset prior attempt/failure guards so an explicit user request always runs.
+	m.renewalAttempted = make(map[string]bool)
+	m.renewalRetryable = make(map[string]bool)
+	m.renewalFailureGeneration = make(map[string]uint64)
+	var renewalCmd tea.Cmd
+	if interactive {
+		renewalCmd = startInteractiveAuth(m, jobs)
+	} else {
+		renewalCmd = startBatchRenewal(m, jobs)
+	}
+	cmds := []tea.Cmd{renewalCmd}
+	if !m.tokenRenewalSpinnerActive {
+		m.tokenRenewalSpinnerActive = true
+		cmds = append(cmds, renewalSpinnerTickCmd())
+	}
+	return tea.Batch(cmds...)
+}
 
 func startNextTokenRenewal(m *Model) tea.Cmd {
 	if m.tokenRenewing || len(m.tokenRenewalQueue) == 0 {

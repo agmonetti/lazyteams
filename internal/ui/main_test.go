@@ -14,6 +14,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", home)
 	os.Setenv("USERPROFILE", home)
+	os.Setenv("LAZYTEAMS_CONFIG_DIR", "")
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)

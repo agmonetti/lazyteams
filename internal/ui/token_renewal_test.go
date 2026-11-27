@@ -48,11 +48,16 @@ func TestFinishTokenRenewalRemovesOnlyRequestedToken(t *testing.T) {
 
 func TestGraphReadyModelDoesNotLaunchHelper(t *testing.T) {
 	old := startBatchRenewal
-	t.Cleanup(func() { startBatchRenewal = old })
+	oldExecutable := authHelperExecutable
+	t.Cleanup(func() { startBatchRenewal = old; authHelperExecutable = oldExecutable })
 	var helperLaunches atomic.Int32
 	startBatchRenewal = func(_ *Model, _ []string) tea.Cmd {
 		helperLaunches.Add(1)
 		return nil
+	}
+	authHelperExecutable = func() (string, error) {
+		helperLaunches.Add(1)
+		return "", errors.New("unexpected helper launch")
 	}
 	m := Model{client: graph.NewClient(&auth.CredentialSet{
 		Graph: auth.Credential{Token: "local-graph-credential"},
@@ -154,6 +159,15 @@ func TestRenewalTimeout(t *testing.T) {
 	}
 	if got := renewalTimeout("graph"); got != 0 {
 		t.Errorf("graph timeout = %s, want no automatic timeout", got)
+	}
+	if got := batchRenewalTimeout([]string{"web", "notif"}); got != 90*time.Second {
+		t.Errorf("batchRenewalTimeout([web notif]) = %s, want 90s", got)
+	}
+	if got := batchRenewalTimeout([]string{"web", "edu"}); got != 270*time.Second {
+		t.Errorf("batchRenewalTimeout([web edu]) = %s, want 270s", got)
+	}
+	if got := batchRenewalTimeout([]string{"web", "graph"}); got != 0 {
+		t.Errorf("batchRenewalTimeout([web graph]) = %s, want 0", got)
 	}
 }
 

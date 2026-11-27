@@ -41,23 +41,32 @@ func TestModelCloseOwnsRenewalAcrossModelCopies(t *testing.T) {
 }
 
 func TestQuitStopsRenewalBeforeReturningQuit(t *testing.T) {
-	for _, key := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune{'q'}},
-		{Type: tea.KeyCtrlC},
-	} {
-		t.Run(key.String(), func(t *testing.T) {
+	cases := []struct {
+		name  string
+		key   tea.KeyMsg
+		setup func(*Model)
+	}{
+		{name: "q", key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}}},
+		{name: "ctrl+c while typing/help", key: tea.KeyMsg{Type: tea.KeyCtrlC}, setup: func(m *Model) {
+			m.isTyping = true
+			m.showHelp = true
+		}},
+		{name: "ctrl+c inside auth menu", key: tea.KeyMsg{Type: tea.KeyCtrlC}, setup: func(m *Model) {
+			m.showAuthMenu = true
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			m := Model{renewal: &renewalOwner{}}
-			if key.Type == tea.KeyCtrlC {
-				// Ctrl+C must bypass editor and popup key capture.
-				m.isTyping = true
-				m.showHelp = true
+			if tc.setup != nil {
+				tc.setup(&m)
 			}
 			process, err := m.renewal.start(exec.Command("sleep", "30"), 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(m.Close)
-			_, cmd := m.Update(key)
+			_, cmd := m.Update(tc.key)
 			if cmd == nil {
 				t.Fatal("quit key did not return a command")
 			}

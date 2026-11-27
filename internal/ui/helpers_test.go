@@ -785,6 +785,7 @@ func TestMakeClickableLinkStripsURLControlBytes(t *testing.T) {
 }
 
 func TestRenderFilesContentToggleFileInfo(t *testing.T) {
+	t.Setenv("LAZYTEAMS_CONFIG_DIR", t.TempDir())
 	testTime := "2026-08-20T15:04:00Z"
 	parsedTime, err := time.Parse(time.RFC3339, testTime)
 	if err != nil {
@@ -1152,6 +1153,7 @@ func TestHandleChannelsMsgSelectsFirstVisibleChannel(t *testing.T) {
 }
 
 func TestHideTeamAndChannelKeyAction(t *testing.T) {
+	t.Setenv("LAZYTEAMS_CONFIG_DIR", t.TempDir())
 	teams := []graph.Team{
 		{ID: "t1", DisplayName: "Team 1"},
 		{ID: "t2", DisplayName: "Team 2"},

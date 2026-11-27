@@ -498,15 +498,11 @@ func (m Model) View() string {
 
 	// Loading state: only show "Loading..." on the splash
 	if m.loading && m.focusLeft && m.workspace != WorkspaceActivity && m.workspace != WorkspaceAssignments {
-		downloadLine := ""
-		if m.downloadStatus != "" {
-			downloadLine = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(sanitizeName(m.downloadStatus))
-		}
 		logoLine := ""
 		if rightInnerWidth >= asciiLogoWidth && rightInnerHeight >= 20 {
 			logoLine = splashLogoStyle.Render(asciiLogo)
 		}
-		splashContent := lipgloss.JoinVertical(lipgloss.Center,
+		splashLines := []string{
 			logoLine,
 			"",
 			splashTitleStyle.Render("Microsoft Teams TUI/CLI"),
@@ -515,9 +511,11 @@ func (m Model) View() string {
 			splashHintStyle.Render("[↑/↓] Navigate teams  ·  [Enter] Open channel"),
 			"",
 			splashHintStyle.Render("Loading..."),
-			"",
-			downloadLine,
-		)
+		}
+		if m.downloadStatus != "" {
+			splashLines = append(splashLines, "", lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(sanitizeName(m.downloadStatus)))
+		}
+		splashContent := lipgloss.JoinVertical(lipgloss.Center, splashLines...)
 		if m.ready {
 			rightContent = lipgloss.Place(rightInnerWidth, rightInnerHeight, lipgloss.Center, lipgloss.Center, splashContent)
 		} else {
@@ -525,24 +523,22 @@ func (m Model) View() string {
 		}
 	} else if m.focusLeft && m.loadedConvID == "" && m.workspace != WorkspaceActivity && m.workspace != WorkspaceAssignments {
 		// === SPLASH SCREEN ===
-		downloadLine := ""
-		if m.downloadStatus != "" {
-			downloadLine = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(sanitizeName(m.downloadStatus))
-		}
 		logoLine := ""
 		if rightInnerWidth >= asciiLogoWidth && rightInnerHeight >= 20 {
 			logoLine = splashLogoStyle.Render(asciiLogo)
 		}
-		splashContent := lipgloss.JoinVertical(lipgloss.Center,
+		splashLines := []string{
 			logoLine,
 			"",
 			splashTitleStyle.Render("Microsoft Teams TUI/CLI"),
 			splashSubStyle.Render(version.Version),
 			"",
 			splashHintStyle.Render("[↑/↓] Navigate teams  ·  [Enter] Open channel"),
-			"",
-			downloadLine,
-		)
+		}
+		if m.downloadStatus != "" {
+			splashLines = append(splashLines, "", lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Render(sanitizeName(m.downloadStatus)))
+		}
+		splashContent := lipgloss.JoinVertical(lipgloss.Center, splashLines...)
 		if m.ready {
 			rightContent = lipgloss.Place(rightInnerWidth, rightInnerHeight, lipgloss.Center, lipgloss.Center, splashContent)
 		} else {
@@ -739,6 +735,54 @@ func (m Model) View() string {
 			menu += fmt.Sprintf("%s%s %s\n", cursor, presenceSymbol(opt), style.Render(opt))
 		}
 		popup := presencePopupStyle.Render(menu)
+		if m.mobileMode {
+			mobilePopupRendered = true
+			if m.focusLeft {
+				fullStyle := focusedPaneStyle.Width(m.width - 3).Height(panelOuterHeight - 2)
+				ui = fullStyle.Render(leftContent)
+			} else {
+				fullStyle := focusedPaneStyle.Width(m.width - 3).Height(panelOuterHeight - 2)
+				ui = fullStyle.Render(rightContent)
+			}
+			ui = lipgloss.Place(m.width, lipgloss.Height(ui), lipgloss.Center, lipgloss.Center, popup)
+		} else {
+			rightPanel = lipgloss.Place(lipgloss.Width(rightPanel), lipgloss.Height(rightPanel), lipgloss.Center, lipgloss.Center, popup)
+		}
+	} else if m.showAuthMenu {
+		engine, source := effectiveAuthEngine(m.prefs)
+		silentStatus := m.silentRenewalStatus
+		if silentStatus == "" {
+			silentStatus = SilentRenewalUnknown
+		}
+		var menu strings.Builder
+		menu.WriteString(titleStyle.Render("Authentication") + "\n\n")
+		menu.WriteString(splashSubStyle.Render(fmt.Sprintf("Engine:         %s (%s)", engine, source)) + "\n")
+		menu.WriteString(authPrimaryLabelStyle.Render("Silent renewal: ") + silentRenewalStatusStyle(silentStatus).Render(silentStatus) + "\n")
+		menu.WriteString(splashSubStyle.Render(fmt.Sprintf("Credentials:    %s", m.credentialsSummary())) + "\n\n")
+		for i, opt := range m.authMenuOptions {
+			cursor := "  "
+			style := normalItemStyle
+			if i == m.authMenuCursor {
+				cursor = symCursor
+				style = selectedItemStyle
+			}
+			menu.WriteString(fmt.Sprintf("%s%s\n", cursor, style.Render(opt)))
+		}
+		if m.authStatusNotice != "" {
+			menu.WriteString("\n" + lipgloss.NewStyle().Foreground(colorYellow).Render(m.authStatusNotice) + "\n")
+		}
+		popupWidth := 68
+		maxAllowed := rightInnerWidth - 4
+		if m.mobileMode {
+			maxAllowed = m.width - 6
+		}
+		if maxAllowed > 0 && maxAllowed < popupWidth {
+			popupWidth = maxAllowed
+		}
+		if popupWidth < 36 {
+			popupWidth = 36
+		}
+		popup := authPopupStyle.Width(popupWidth).Render(menu.String())
 		if m.mobileMode {
 			mobilePopupRendered = true
 			if m.focusLeft {
@@ -1269,11 +1313,25 @@ func (m Model) View() string {
 			// Build left-side banner — priority: token errors > creating > notification summary
 			var leftBanner string
 
+			needsInteraction := false
+			hasNetworkFailure := false
+			for _, st := range m.capabilities {
+				if st == CapabilityInteractionNeeded {
+					needsInteraction = true
+				}
+				if st == CapabilityNetworkUnavailable {
+					hasNetworkFailure = true
+				}
+			}
+			notSignedIn := m.capabilities[CapabilityGraph] == CapabilityMissing && m.capabilities[CapabilityWeb] == CapabilityMissing
+
 			if m.tokenRenewing {
 				tokenLabel := tokenDisplayName(m.tokenRenewingType)
 				spinner := tokenRenewalSpinnerFrames[m.tokenRenewalFrame%len(tokenRenewalSpinnerFrames)]
 				msg := fmt.Sprintf("%s Renewing tokens...", spinner)
-				if tokenLabel != "" {
+				if m.tokenRenewingType == "login" {
+					msg = fmt.Sprintf("%s Signing in (browser open)...", spinner)
+				} else if tokenLabel != "" {
 					msg = fmt.Sprintf("%s Renewing %s...", spinner, tokenLabel)
 				}
 				leftBanner = lipgloss.NewStyle().
@@ -1287,10 +1345,22 @@ func (m Model) View() string {
 				leftBanner = lipgloss.NewStyle().
 					Foreground(colorRed).Bold(true).
 					Render(fmt.Sprintf("⚠ Token renewals failed: %s", strings.Join(failed, ", ")))
+			} else if needsInteraction {
+				leftBanner = lipgloss.NewStyle().
+					Foreground(colorYellow).Bold(true).
+					Render("⚠ Sign-in / MFA required — press [Ctrl+L]")
 			} else if m.tokenRenewErr != "" {
+				bannerText := "⚠ Token renewal failed — press [Ctrl+L]"
+				if hasNetworkFailure || isRetryableRenewalError(fmt.Errorf("%s", m.tokenRenewErr)) {
+					bannerText = "⚠ Token renewal failed (network error) — retry later"
+				}
 				leftBanner = lipgloss.NewStyle().
 					Foreground(colorRed).Bold(true).
-					Render("⚠ Token renewal failed — run ./lazyteams-auth")
+					Render(bannerText)
+			} else if notSignedIn {
+				leftBanner = lipgloss.NewStyle().
+					Foreground(colorYellow).Bold(true).
+					Render("● Not signed in — press [Ctrl+L] to sign in")
 			} else if m.teamCreating {
 				leftBanner = lipgloss.NewStyle().
 					Foreground(colorMuted).
@@ -1569,6 +1639,8 @@ func (m Model) footerTextInner() string {
 		return dim.Render(" [↑/↓] Navigate results  [Enter] Open DM  [Esc] Cancel")
 	case m.showPresenceMenu:
 		return dim.Render(" [↑/↓] Navigate   [Enter] Confirm   [Esc/q] Cancel")
+	case m.showAuthMenu:
+		return dim.Render(" [↑/↓] Navigate   [Enter] Select   [Esc/q/Ctrl+L] Close")
 	case m.showAddChannelMemberPopup:
 		return dim.Render(" [↑/↓] Navigate  [Enter] Add  [Esc] Cancel")
 	case m.confirmingDownload:

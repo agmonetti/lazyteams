@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"github.com/agmonetti/lazyteams/internal/graph"
+	"github.com/agmonetti/lazyteams/internal/helpers"
 	"github.com/agmonetti/lazyteams/internal/ui/components/directorypicker"
 	"strings"
 	"time"
@@ -1047,6 +1048,60 @@ func (m Model) handlePresenceMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			}
 		} else {
 			m.presenceError = "Cannot set presence: user ID not loaded yet"
+		}
+	}
+	return m, tea.Batch(cmds...), true
+}
+
+func (m Model) handleAuthMenu(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	var cmds []tea.Cmd
+	switch msg.String() {
+	case "esc", "q", "ctrl+l":
+		m.showAuthMenu = false
+	case "up", "k":
+		if m.authMenuCursor > 0 {
+			m.authMenuCursor--
+		}
+	case "down", "j":
+		if m.authMenuCursor < len(m.authMenuOptions)-1 {
+			m.authMenuCursor++
+		}
+	case "g", "home":
+		m.authMenuCursor = 0
+	case "G", "end":
+		if len(m.authMenuOptions) > 0 {
+			m.authMenuCursor = len(m.authMenuOptions) - 1
+		}
+	case "enter":
+		switch m.authMenuCursor {
+		case 0: // Sign in / Re-authenticate (visible browser)
+			m.showAuthMenu = false
+			m.authStatusNotice = ""
+			if cmd := startManualAuthBatch(&m, []string{"web", "notif", "edu", "graph"}, true); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		case 1: // Renew tokens silently (headless)
+			m.showAuthMenu = false
+			m.authStatusNotice = ""
+			if cmd := startManualAuthBatch(&m, []string{"web", "notif", "edu", "graph"}, false); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		case 2, 3: // Use chromedp engine (default) / Use Playwright engine (opt-in)
+			chosen := helpers.AuthEngineChromedp
+			if m.authMenuCursor == 3 {
+				chosen = helpers.AuthEnginePlaywright
+			}
+			m.prefs.AuthEngine = chosen
+			if err := savePrefs(m.prefs); err != nil {
+				m.authStatusNotice = fmt.Sprintf("Failed to save preference: %v", err)
+			} else if effective, source := effectiveAuthEngine(m.prefs); source == "env/cli" {
+				m.authStatusNotice = fmt.Sprintf("Saved %s preference. Session uses %s (override).", chosen, effective)
+			} else if err := helpers.ValidateEngineBrowser(effective, effectiveAuthBrowser(m.prefs)); err != nil {
+				m.authStatusNotice = fmt.Sprintf("Saved %s. Warning: %v", chosen, err)
+			} else {
+				m.authStatusNotice = fmt.Sprintf("Saved auth_engine = %s in prefs.json", chosen)
+			}
+			m.refreshSilentRenewalStatus()
 		}
 	}
 	return m, tea.Batch(cmds...), true
