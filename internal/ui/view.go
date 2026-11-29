@@ -104,7 +104,7 @@ func renderPendingImages(pending []PendingImage) string {
 	return lipgloss.NewStyle().
 		Foreground(lipgloss.Color("212")).
 		Bold(true).
-		Render(fmt.Sprintf("[%d imagen(es) lista(s)]", len(pending)))
+		Render(fmt.Sprintf("[%d image(s) ready(s)]", len(pending)))
 }
 
 func (m Model) View() string {
@@ -530,7 +530,7 @@ func (m Model) View() string {
 		splashLines := []string{
 			logoLine,
 			"",
-			splashTitleStyle.Render("Microsoft Teams TUI/CLI"),
+			splashTitleStyle.Render("Microsoft Teams TUI"),
 			splashSubStyle.Render(version.Version),
 			"",
 			splashHintStyle.Render("[↑/↓] Navigate teams  ·  [Enter] Open channel"),
