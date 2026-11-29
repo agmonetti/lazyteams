@@ -16,11 +16,11 @@ import (
 	"time"
 )
 
-// Version is the current build version. It defaults to "v0.2.0-dev" on this
-// development branch and is overridden at build time via:
+// Version is the current build version. It defaults to "dev" and is meant to
+// be overridden at build time via:
 //
 //	go build -ldflags "-X github.com/agmonetti/lazyteams/internal/version.Version=v0.2.0" ./...
-var Version = "v0.2.0-dev"
+var Version = "dev"
 
 // httpClient is the HTTP client used for the GitHub update check. The timeout
 // prevents a stalled network connection from hanging the check goroutine.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"sync"
 	"time"
@@ -73,19 +72,6 @@ func openCDPSession(parent context.Context, opts cdpSessionOptions) (*cdpSession
 		chromedp.WindowSize(width, height),
 		chromedp.Flag("lang", "en-US"),
 		chromedp.Flag("disable-features", "Translate,MediaRouter"),
-		chromedp.ModifyCmdFunc(func(cmd *exec.Cmd) {
-			go func() {
-				for i := 0; i < 100; i++ {
-					if cmd.Process != nil && cmd.Process.Pid > 0 {
-						s.mu.Lock()
-						s.browserPID = cmd.Process.Pid
-						s.mu.Unlock()
-						return
-					}
-					time.Sleep(20 * time.Millisecond)
-				}
-			}()
-		}),
 	)
 
 	if passwordStore != "" {
@@ -108,6 +94,11 @@ func openCDPSession(parent context.Context, opts cdpSessionOptions) (*cdpSession
 	if err := chromedp.Do(browserCtx); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("launch browser: %w", err)
+	}
+	if c := chromedp.FromContext(browserCtx); c != nil && c.Browser != nil {
+		if proc := c.Browser.Process(); proc != nil {
+			s.browserPID = proc.Pid
+		}
 	}
 	return s, nil
 }

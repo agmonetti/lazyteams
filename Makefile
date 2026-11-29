@@ -1,4 +1,4 @@
-VERSION ?= v0.2.0-dev
+VERSION ?= dev
 LDFLAGS := -X github.com/agmonetti/lazyteams/internal/version.Version=$(VERSION)
 
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
