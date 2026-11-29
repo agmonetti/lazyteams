@@ -99,6 +99,26 @@ var (
 				Padding(0, 2).
 				Width(30)
 
+	authPopupStyle = lipgloss.NewStyle().
+			Border(lipgloss.DoubleBorder()).
+			BorderForeground(colorAccent).
+			Padding(1, 2)
+
+	authPrimaryLabelStyle = lipgloss.NewStyle().
+				Foreground(colorText)
+
+	// Adaptive ANSI tones keep status legible on both light and dark terminals.
+	authSilentAvailableStyle = lipgloss.NewStyle().
+					Foreground(lipgloss.AdaptiveColor{Light: "2", Dark: "10"}).
+					Bold(true)
+
+	authSilentInteractionStyle = lipgloss.NewStyle().
+					Foreground(lipgloss.AdaptiveColor{Light: "3", Dark: "11"}).
+					Bold(true)
+
+	authSilentMutedStyle = lipgloss.NewStyle().
+				Foreground(colorMuted)
+
 	// === Splash screen ===
 	splashLogoStyle = lipgloss.NewStyle().
 			Foreground(colorAccent).
@@ -132,3 +152,16 @@ var (
 	unreadDotStyle = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("39"))
 )
+
+func silentRenewalStatusStyle(status string) lipgloss.Style {
+	switch status {
+	case SilentRenewalAvailable:
+		return authSilentAvailableStyle
+	case SilentRenewalInteractionRequired:
+		return authSilentInteractionStyle
+	case SilentRenewalSetupRequired, SilentRenewalUnknown:
+		return authSilentMutedStyle
+	default:
+		return authSilentMutedStyle
+	}
+}

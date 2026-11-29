@@ -81,8 +81,17 @@ func validateEduCapture(captured *tokens) error {
 	return nil
 }
 
+const defaultAssignmentsValidationEndpoint = "https://assignments.edu.cloud.microsoft/api/v1.0/edu/me/work?$top=1"
+
 func validateEduToken(client *http.Client, token string) error {
-	req, err := http.NewRequest(http.MethodGet, "https://assignments.edu.cloud.microsoft/api/v1.0/edu/me/work?$top=1", nil)
+	return validateEduTokenAt(client, defaultAssignmentsValidationEndpoint, token, "")
+}
+
+func validateEduTokenAt(client *http.Client, endpoint, token, cookie string) error {
+	if endpoint == "" {
+		endpoint = defaultAssignmentsValidationEndpoint
+	}
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("create Assignments validation request: %w", err)
 	}
@@ -92,6 +101,9 @@ func validateEduToken(client *http.Client, token string) error {
 	req.Header.Set("Referer", "https://teams.microsoft.com/")
 	req.Header.Set("X-Ms-Client-Type", "web")
 	req.Header.Set("X-Ms-ClientType", "web")
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("validate EDU token with Assignments: %w", err)

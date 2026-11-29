@@ -54,10 +54,12 @@ This client stores and uses credentials locally to operate. Anyone with access t
 | Location | Contents | Permissions |
 | -------- | -------- | ----------- |
 | `~/.config/lazyteams/tokens.env` | JWT tokens and session cookies | `0600` (intended) |
-| `~/.config/lazyteams/browser-session/` | Persistent Playwright/Firefox session | `0700` (intended) |
-| `~/.config/lazyteams/prefs.json` | UI preferences (download directory, hidden teams/channels) | `0600` (intended) |
+| `~/.config/lazyteams/sessions/chromedp-<browser>/` | Isolated `chromedp` Chromium-family session (default) | `0700` (intended) |
+| `~/.config/lazyteams/sessions/chromedp-<browser>.meta.json` | Browser executable pinning metadata | `0600` (intended) |
+| `~/.config/lazyteams/browser-session/` | Isolated Playwright/Firefox session (opt-in) | `0700` (intended) |
+| `~/.config/lazyteams/prefs.json` | UI and auth engine preferences | `0600` (intended) |
 
-**Never commit** `tokens.env`, `browser-session/`, or `prefs.json` to version control. Do not share these files or paste their contents in issues, pull requests, or chat logs.
+**Never commit** `tokens.env`, `sessions/`, `browser-session/`, or `prefs.json` to version control. Do not share these files or paste their contents in issues, pull requests, or chat logs.
 
 Environment variables (`MS_GRAPH_TOKEN`, `TEAMS_WEB_TOKEN`, etc.) override values from `tokens.env` when set.
 

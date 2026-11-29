@@ -379,6 +379,14 @@ type Model struct {
 	presenceOptions  []string
 	presenceError    string
 
+	// Auth menu (Ctrl+L: interactive sign-in, headless renewal, engine switch)
+	showAuthMenu        bool
+	authMenuCursor      int
+	authMenuOptions     []string
+	authStatusNotice    string
+	interactionEngine   string
+	silentRenewalStatus string
+
 	// Last preferred presence set via the menu, so a slow Graph refresh cannot
 	// override the optimistic value within the propagation window.
 	preferredPresence      string
@@ -619,9 +627,16 @@ func New(client *graph.Client, userName string, debug bool) Model {
 		renewalRetryable:         make(map[string]bool),
 		renewalFailureGeneration: make(map[string]uint64),
 		presenceOptions:          []string{"Available", "Busy", "DoNotDisturb", "BeRightBack", "Away", "Reset (Automatic)"},
-		reactionOptions:          []string{"like", "heart", "laugh", "surprised", "sad", "angry"},
+		authMenuOptions: []string{
+			"Sign in / Re-authenticate (visible browser)",
+			"Renew tokens silently (headless)",
+			"Use chromedp engine (default)",
+			"Use Playwright engine (opt-in)",
+		},
+		reactionOptions: []string{"like", "heart", "laugh", "surprised", "sad", "angry"},
 	}
 	loadPrefsIntoModel(&m, prefs)
+	m.refreshSilentRenewalStatus()
 	return m
 }
 

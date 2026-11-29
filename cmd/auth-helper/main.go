@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,17 +36,21 @@ type tokens struct {
 	eduValidationRequired bool
 	eduValidated          bool
 	cookie                string
+	eduCookie             string
 	spacesToken           string
 	fabricToken           string
 	intentionalClose      bool
 	graphCandidate        *auth.GraphCandidate
+	graphSeq              *graphSequence
 	graphPersisted        bool
 	browserVisible        bool
+	headlessOnly          bool
 }
 
 var globalSpin *spinner
 var debugMode bool
 var eventMode bool
+var graphSequenceMode bool
 var eventWriter io.Writer
 var eventBatchID string
 var eventStarted time.Time
@@ -61,6 +66,8 @@ var runGraphLifecycleRunner = runGraphLifecycle
 var runBatchGraphCapture = tryExtractGraphTokenViaGraphExplorer
 var runBatchGraphOutcome = waitForGraphOutcome
 var runBatchVisibleGraphOutcome = waitForVisibleGraphCandidate
+var runBatchWebNotif = renewWebNotif
+var runBatchEdu = renewEdu
 var runBatchContextClose = func(ctx playwright.BrowserContext) error { return ctx.Close() }
 var runBatchContextPages = func(ctx playwright.BrowserContext) []playwright.Page { return ctx.Pages() }
 var runBatchContextNewPage = func(ctx playwright.BrowserContext) (playwright.Page, error) { return ctx.NewPage() }
@@ -71,6 +78,8 @@ var (
 	errGraphTimeout             = errors.New("graph acquisition timeout")
 	errGraphNetwork             = errors.New("graph network unavailable")
 	errGraphCancelled           = errors.New("graph acquisition cancelled")
+	errProfileInUseSentinel     = helpers.ErrProfileInUse
+	acquireProfileLockAtFn      = helpers.AcquireProfileLockAt
 )
 
 func persistBatchCredential(configDir string, values auth.TokenValues) error {
@@ -119,6 +128,7 @@ func emitEvent(event, provider, state, errorCode string) error {
 type contextRegistry struct {
 	mu       sync.Mutex
 	contexts map[playwright.BrowserContext]struct{}
+	closers  map[io.Closer]struct{}
 	closing  bool
 }
 
@@ -141,6 +151,24 @@ func (r *contextRegistry) remove(ctx playwright.BrowserContext) {
 	r.mu.Unlock()
 }
 
+func (r *contextRegistry) addCloser(c io.Closer) {
+	if c == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.closers == nil {
+		r.closers = make(map[io.Closer]struct{})
+	}
+	r.closers[c] = struct{}{}
+	r.mu.Unlock()
+}
+
+func (r *contextRegistry) removeCloser(c io.Closer) {
+	r.mu.Lock()
+	delete(r.closers, c)
+	r.mu.Unlock()
+}
+
 func (r *contextRegistry) closeAll() {
 	r.mu.Lock()
 	r.closing = true
@@ -148,9 +176,16 @@ func (r *contextRegistry) closeAll() {
 	for ctx := range r.contexts {
 		contexts = append(contexts, ctx)
 	}
+	closers := make([]io.Closer, 0, len(r.closers))
+	for c := range r.closers {
+		closers = append(closers, c)
+	}
 	r.mu.Unlock()
 	for _, ctx := range contexts {
 		_ = ctx.Close()
+	}
+	for _, c := range closers {
+		_ = c.Close()
 	}
 }
 
@@ -421,6 +456,9 @@ func run() int {
 		if arg == "--events" {
 			eventMode = true
 		}
+		if arg == "--graph-sequence" {
+			graphSequenceMode = true
+		}
 	}
 	var interrupted atomic.Bool
 	var sigCh chan os.Signal
@@ -493,27 +531,31 @@ func run() int {
 			fmt.Print(`lazyteams-auth — Microsoft Teams authentication helper
 
 USAGE:
-  ./lazyteams-auth                         Full token capture
+  ./lazyteams-auth                         Full token capture (chromedp default)
   ./lazyteams-auth --renew <token>         Renew one token
   ./lazyteams-auth --renew edu --show      Renew EDU with visible browser
+  ./lazyteams-auth --engine playwright     Use opt-in Playwright Firefox engine
+  ./lazyteams-auth --list-browsers         List detected browsers and active engine
   ./lazyteams-auth --debug                 Enable detailed diagnostic output
   ./lazyteams-auth --version               Show the build version
   ./lazyteams-auth --help                  Show this help
 
 OPTIONS:
-  --show             Force browser visible
-  --headless         Force headless mode
-  --clear-session    Delete browser session
-  --clear-tokens     Delete saved tokens
+  --engine <name>       Auth engine: chromedp (default) or playwright
+  --browser <name>      Browser: auto (default), chrome, chromium, edge, brave, firefox
+  --browser-path <path> Explicit browser executable path
+  --list-browsers       Show detected browsers, active engine and config dir
+  --show                Force browser visible
+  --graph-sequence      Print Graph sequence diagnostics to stderr (no batch protocol)
+  --headless            Force headless mode
+  --clear-session       Delete browser session for the active engine
+  --clear-tokens        Delete saved tokens
 
-Graph Explorer sign-in is automated for the account recorded in
-~/.config/lazyteams/graph-account (one line, file mode 0600), written
-after the first validated sign-in. Without it, or on MFA/consent
-prompts, a visible window waits for you instead.
-
-EDU renewal saves only an unexpired token accepted by the Assignments API.
-Use --show when interactive login is required. Failed EDU renewals close the
-browser and exit nonzero without replacing the saved EDU token.
+ENVIRONMENT:
+  LAZYTEAMS_CONFIG_DIR     Override config/data directory (default ~/.config/lazyteams)
+  LAZYTEAMS_AUTH_ENGINE    Default auth engine (chromedp | playwright)
+  LAZYTEAMS_AUTH_BROWSER   Default browser selection
+  LAZYTEAMS_BROWSER_PATH   Explicit browser executable path
 `)
 			return 0
 		}
@@ -524,36 +566,21 @@ browser and exit nonzero without replacing the saved EDU token.
 		}
 	}
 
-	initConsole()
-	fmt.Println()
-	fmt.Println("╔════════════════════════════════════════════╗")
-	fmt.Println("║          lazyteams — Auth Helper           ║")
-	fmt.Println("╚════════════════════════════════════════════╝")
-	fmt.Println()
-
 	configDir := helpers.ConfigDir()
-	sessionDir := filepath.Join(configDir, "browser-session")
-	if interrupted.Load() {
-		return 1
-	}
-	if err := os.MkdirAll(sessionDir, 0700); err != nil {
-		fmt.Printf("Error creating session directory: %v\n", err)
-		return 1
-	}
-	profileLock, err := helpers.AcquireProfileLock(configDir)
-	if err != nil {
-		if errors.Is(err, helpers.ErrProfileInUse) {
-			fmt.Println("profile_in_use: another authentication helper owns the browser session")
-		} else {
-			fmt.Printf("Error acquiring profile ownership: %v\n", err)
+	authCfg, cfgErr := resolveAuthConfig(args, configDir)
+	if cfgErr != nil {
+		fmt.Printf("Error: %v\n", cfgErr)
+		if eventMode && !eventIsTerminal() {
+			_ = emitEvent("completed", "batch", "partial_failure", "protocol_error")
 		}
 		return 1
 	}
-	defer profileLock.Release()
-	if interrupted.Load() {
-		return 1
+	if authCfg.ListBrowsers {
+		printBrowserList(authCfg, configDir)
+		return 0
 	}
-	// Parse --renew flag
+
+	// Parse action flags once so both chromedp and playwright share exact semantics.
 	renewOnly := ""
 	showBrowser := false
 	forceHeadless := false
@@ -576,8 +603,43 @@ browser and exit nonzero without replacing the saved EDU token.
 		if args[i] == "--clear-tokens" {
 			clearTokens = true
 		}
-		// --renew-batch was parsed before acquiring the profile lock so invalid
-		// protocol requests fail without opening Playwright.
+	}
+
+	initConsole()
+	fmt.Println()
+	fmt.Println("╔════════════════════════════════════════════╗")
+	fmt.Println("║          lazyteams — Auth Helper           ║")
+	fmt.Println("╚════════════════════════════════════════════╝")
+	fmt.Println()
+
+	if interrupted.Load() {
+		return 1
+	}
+
+	if authCfg.Engine == engineChromedp {
+		return runChromedpFlow(authCfg, configDir, renewOnly, batchJobs, showBrowser, forceHeadless, clearSession, clearTokens, &interrupted)
+	}
+
+	sessionDir := filepath.Join(configDir, "browser-session")
+	if err := os.MkdirAll(sessionDir, 0700); err != nil {
+		fmt.Printf("Error creating session directory: %v\n", err)
+		return 1
+	}
+	profileLock, err := helpers.AcquireProfileLock(configDir)
+	if err != nil {
+		if errors.Is(err, helpers.ErrProfileInUse) {
+			fmt.Println("profile_in_use: another authentication helper owns the browser session")
+			if eventMode && !eventIsTerminal() {
+				_ = emitEvent("completed", "batch", "partial_failure", "profile_in_use")
+			}
+		} else {
+			fmt.Printf("Error acquiring profile ownership: %v\n", err)
+		}
+		return 1
+	}
+	defer profileLock.Release()
+	if interrupted.Load() {
+		return 1
 	}
 
 	if clearSession {
@@ -608,15 +670,7 @@ browser and exit nonzero without replacing the saved EDU token.
 	if forceHeadless {
 		showBrowser = false
 	}
-	graphBatch := false
-	if batchJobs != "" {
-		if jobs, err := normalizeBatchJobs(batchJobs); err == nil {
-			for _, job := range jobs {
-				graphBatch = graphBatch || job == "graph"
-			}
-		}
-	}
-	if firstRun && !graphBatch {
+	if firstRun && batchJobs == "" && !forceHeadless {
 		showBrowser = true
 		fmt.Println("  ● First run — browser will open for login")
 	} else if showBrowser {
@@ -639,18 +693,9 @@ browser and exit nonzero without replacing the saved EDU token.
 
 	fmt.Println("→ Verifying browser...")
 
-	// Check if browser is already installed to avoid re-download
-	browserExists := false
-	// Linux: ~/.cache/ms-playwright, Windows: %USERPROFILE%\AppData\Local\ms-playwright
-	for _, dir := range []string{
-		filepath.Join(helpers.HomeDir(), ".cache", "ms-playwright"),
-		filepath.Join(helpers.HomeDir(), "AppData", "Local", "ms-playwright"),
-	} {
-		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
-			browserExists = true
-			break
-		}
-	}
+	// Check if Firefox is already cached (honoring PLAYWRIGHT_BROWSERS_PATH)
+	// to avoid unnecessary downloads.
+	browserExists := playwrightFirefoxInstalled()
 
 	if interrupted.Load() {
 		return 1
@@ -664,11 +709,15 @@ browser and exit nonzero without replacing the saved EDU token.
 			return 1
 		}
 	} else {
-		// Install silently without output
-		runPlaywrightInstall(&playwright.RunOptions{
-			Browsers: []string{"firefox"},
-			Verbose:  false,
-		})
+		// Firefox is already present; ensure only the Playwright driver without
+		// re-downloading browsers.
+		if err := runPlaywrightInstall(&playwright.RunOptions{
+			SkipInstallBrowsers: true,
+			Verbose:             false,
+		}); err != nil {
+			fmt.Printf("Error verifying Playwright driver: %v\n", err)
+			return 1
+		}
 	}
 
 	runPatchWebSocketAsserts()
@@ -696,6 +745,7 @@ browser and exit nonzero without replacing the saved EDU token.
 	}
 	captured := &tokens{
 		browserVisible:        showBrowser,
+		headlessOnly:          forceHeadless || (eventMode && !showBrowser),
 		eduValidationRequired: renewOnly == "edu" || batchRequestsEdu(batchJobs),
 	}
 	// The helper's own shutdown is never a user cancellation: mark it so the
@@ -759,7 +809,7 @@ browser and exit nonzero without replacing the saved EDU token.
 		page, context, batchErr = runBatchJobsStateRunner(pw, sessionDir, batchJobs, page, context, captured, configDir)
 	case renewOnly == "web" || renewOnly == "notif":
 		fmt.Println("→ Renewing WEB + NOTIF tokens...")
-		renewWebNotif(page, context, captured)
+		renewalErr = renewWebNotif(page, context, captured)
 
 	case renewOnly == "edu":
 		fmt.Println("→ Renewing EDU token...")
@@ -984,8 +1034,14 @@ func persistBatchCheckpointWithCandidate(configDir, job string, values auth.Toke
 		rememberGraphAccount(configDir, candidate.Token)
 	} else {
 		delta := auth.TokenValues{Graph: changed["graph"], Web: changed["web"], Notif: changed["notif"], EDU: changed["edu"], Cookie: changed["cookie"], Spaces: changed["spaces"]}
+		if (job == "edu" || job == "web_notif") && values.EDUCookie != "" && values.EDUCookie != last["edu_cookie"] {
+			delta.EDUCookie = values.EDUCookie
+		}
 		if err := persistBatchCredential(configDir, delta); err != nil {
 			return false, err
+		}
+		if delta.EDUCookie != "" {
+			last["edu_cookie"] = delta.EDUCookie
 		}
 	}
 	for provider, token := range changed {
@@ -1025,6 +1081,9 @@ func runGraphLifecycle(timeout time.Duration, headless func() (string, error), v
 			}
 			if closing() {
 				return errGraphCancelled
+			}
+			if visible == nil {
+				return errGraphInteractionRequired
 			}
 			state, err = visible()
 			if err != nil {
@@ -1070,26 +1129,15 @@ func runBatchJobsState(pw *playwright.Playwright, sessionDir, raw string, page p
 	err := runBatchJobSequence(raw, captureValues, func(job string) error {
 		switch job {
 		case "graph":
-			err := runGraphLifecycleRunner(2*time.Minute,
-				func() (string, error) {
-					if captured.browserVisible {
-						if err := runBatchGraphCapture(page, captured, false); err != nil {
-							return "", err
-						}
-						if hasGraphCandidate(captured) {
-							return "ready", nil
-						}
-						return "interaction_required", nil
-					}
-					if err := runBatchGraphCapture(page, captured, true); err != nil {
-						if errors.Is(err, errGraphInteractionRequired) {
-							return "interaction_required", nil
-						}
-						return "", err
-					}
-					return runBatchGraphOutcome(page, captured, 2*time.Minute), nil
-				},
-				func() (string, error) {
+			eventStateMu.Lock()
+			graphInteractionEmitted = false
+			eventStateMu.Unlock()
+			captured.mu.Lock()
+			allowVisible := captured.browserVisible || (!captured.headlessOnly && !eventMode)
+			captured.mu.Unlock()
+			var visibleFn func() (string, error)
+			if allowVisible {
+				visibleFn = func() (string, error) {
 					if captured.browserVisible {
 						return runBatchVisibleGraphOutcome(page, captured, 2*time.Minute), nil
 					}
@@ -1121,8 +1169,37 @@ func runBatchJobsState(pw *playwright.Playwright, sessionDir, raw string, page p
 					if err != nil {
 						return "", err
 					}
-					return runBatchVisibleGraphOutcome(page, captured, 2*time.Minute), nil
+					state := runBatchVisibleGraphOutcome(page, captured, 2*time.Minute)
+					if state == "timeout" {
+						graphDiagnostic("timeout", "waiting_for_candidate")
+					}
+					return state, nil
+				}
+			}
+			err := runGraphLifecycleRunner(2*time.Minute,
+				func() (string, error) {
+					if captured.browserVisible {
+						if err := runBatchGraphCapture(page, captured, false); err != nil {
+							return "", err
+						}
+						if hasGraphCandidate(captured) {
+							return "ready", nil
+						}
+						return "interaction_required", nil
+					}
+					if err := runBatchGraphCapture(page, captured, true); err != nil {
+						if errors.Is(err, errGraphInteractionRequired) {
+							return "interaction_required", nil
+						}
+						return "", err
+					}
+					state := runBatchGraphOutcome(page, captured, 2*time.Minute)
+					if state == "timeout" {
+						graphDiagnostic("timeout", "waiting_for_candidate")
+					}
+					return state, nil
 				},
+				visibleFn,
 				func() error {
 					captured.mu.Lock()
 					candidate := captured.graphCandidate
@@ -1133,12 +1210,24 @@ func runBatchJobsState(pw *playwright.Playwright, sessionDir, raw string, page p
 					}
 					set, err := persistGraphCandidate(configDir, *candidate)
 					if err != nil {
+						stage, reason := graphPersistenceDiagnosis(err)
+						graphDiagnostic(stage, reason)
+						if eventMode || graphSequenceMode {
+							if stage == "candidate_rejected" {
+								fmt.Fprintln(os.Stderr, "graph_validation="+reason)
+							} else {
+								fmt.Fprintln(os.Stderr, "graph_validation=unknown")
+							}
+						}
 						if errors.Is(err, auth.ErrIncompatibleCredential) {
 							captured.mu.Lock()
 							captured.graphCandidate = nil
 							captured.mu.Unlock()
 						}
 						return err
+					}
+					if eventMode || graphSequenceMode {
+						fmt.Fprintln(os.Stderr, "graph_validation=accepted")
 					}
 					rememberGraphAccount(configDir, candidate.Token)
 					captured.mu.Lock()
@@ -1162,9 +1251,9 @@ func runBatchJobsState(pw *playwright.Playwright, sessionDir, raw string, page p
 				return err
 			}
 		case "web_notif":
-			renewWebNotif(page, ctx, captured)
+			return runBatchWebNotif(page, ctx, captured)
 		case "edu":
-			return renewEdu(page, ctx, captured, false)
+			return runBatchEdu(page, ctx, captured, captured.browserVisible)
 		}
 		return nil
 	}, func(job string, values auth.TokenValues, last map[string]string) (bool, error) {
@@ -1189,6 +1278,10 @@ func runBatchJobsState(pw *playwright.Playwright, sessionDir, raw string, page p
 // checkpoint persistence injected. Tests use the same loop with deterministic
 // runners, so terminal/error ordering is covered without Playwright.
 func runBatchJobSequence(raw string, capture func() auth.TokenValues, runJob func(string) error, checkpoint func(string, auth.TokenValues, map[string]string) (bool, error), pageURL func() string) error {
+	return runBatchJobSequenceOrdered(raw, []string{"graph", "web_notif", "edu"}, capture, runJob, checkpoint, pageURL)
+}
+
+func runBatchJobSequenceOrdered(raw string, order []string, capture func() auth.TokenValues, runJob func(string) error, checkpoint func(string, auth.TokenValues, map[string]string) (bool, error), pageURL func() string) error {
 	jobs, err := normalizeBatchJobs(raw)
 	if err != nil {
 		return err
@@ -1199,7 +1292,7 @@ func runBatchJobSequence(raw string, capture func() auth.TokenValues, runJob fun
 	}
 	last := map[string]string{}
 	var firstErr error
-	for _, job := range []string{"graph", "web_notif", "edu"} {
+	for _, job := range order {
 		if !requested[job] {
 			continue
 		}
@@ -1216,6 +1309,8 @@ func runBatchJobSequence(raw string, capture func() auth.TokenValues, runJob fun
 					if !emitted {
 						_ = emitEvent("interaction_required", provider, "interaction_required", "interaction_required")
 					}
+				} else if errors.Is(err, errSessionInteractionRequired) {
+					_ = emitEvent("interaction_required", provider, "interaction_required", "interaction_required")
 				} else {
 					_ = emitEvent("provider_failed", provider, "unknown", batchErrorCode(err))
 				}
@@ -1253,7 +1348,7 @@ func runBatchJobSequence(raw string, capture func() auth.TokenValues, runJob fun
 				firstErr = fmt.Errorf("batch job %s did not capture all requested credentials", job)
 			}
 			for _, provider := range missing {
-				if job == "graph" && isLoginURL(pageURL()) {
+				if isLoginURL(pageURL()) {
 					emitEvent("interaction_required", provider, "interaction_required", "interaction_required")
 				} else {
 					emitEvent("provider_failed", provider, "unknown", "acquisition_failed")
@@ -1266,6 +1361,8 @@ func runBatchJobSequence(raw string, capture func() auth.TokenValues, runJob fun
 
 func batchErrorCode(err error) string {
 	switch {
+	case errors.Is(err, errSessionInteractionRequired):
+		return "interaction_required"
 	case errors.Is(err, errGraphTimeout):
 		return "timeout"
 	case errors.Is(err, errGraphNetwork):
@@ -1309,7 +1406,7 @@ func saveTokens(t *tokens, configDir string) error {
 	t.mu.Lock()
 	values := auth.TokenValues{
 		Graph: t.graphToken, Web: t.webToken, Notif: t.notifToken, EDU: t.eduToken,
-		Cookie: t.cookie, Spaces: t.spacesToken,
+		Cookie: t.cookie, EDUCookie: t.eduCookie, Spaces: t.spacesToken,
 	}
 	if t.eduValidationRequired && !t.eduValidated {
 		values.EDU = ""
@@ -1329,19 +1426,41 @@ func saveTokens(t *tokens, configDir string) error {
 }
 
 // renewWebNotif navigates Teams to trigger WEB + NOTIF token requests.
-func renewWebNotif(page playwright.Page, ctx playwright.BrowserContext, captured *tokens) {
-	page.Goto("https://teams.microsoft.com", playwright.PageGotoOptions{
+func renewWebNotif(page playwright.Page, ctx playwright.BrowserContext, captured *tokens) error {
+	_, err := page.Goto("https://teams.microsoft.com", playwright.PageGotoOptions{
 		Timeout:   playwright.Float(60000),
 		WaitUntil: playwright.WaitUntilStateNetworkidle,
 	})
-
-	time.Sleep(5 * time.Second)
+	if err != nil {
+		if activeContexts.isClosing() {
+			return errGraphCancelled
+		}
+		return fmt.Errorf("navigate to Teams: %w: %v", errGraphNetwork, err)
+	}
+	if isNetworkErrorURL(page.URL()) {
+		return errGraphNetwork
+	}
+	if isLoginURL(page.URL()) || graphPageInteractionState(page) == "interaction_required" {
+		if !captured.browserVisible {
+			return errSessionInteractionRequired
+		}
+		fmt.Println("→ Waiting for interactive login and 2FA...")
+		page, err = waitForTeamsPage(ctx, 5*time.Minute)
+		if err != nil {
+			return err
+		}
+	}
 
 	// Navigate to Teams section to trigger SPACES_TOKEN
-	page.Goto("https://teams.microsoft.com/v2/#/teams/", playwright.PageGotoOptions{
+	_, _ = page.Goto("https://teams.microsoft.com/v2/#/teams/", playwright.PageGotoOptions{
 		Timeout: playwright.Float(15000),
 	})
-	time.Sleep(5 * time.Second)
+	if isNetworkErrorURL(page.URL()) {
+		return errGraphNetwork
+	}
+	if !captured.browserVisible && (isLoginURL(page.URL()) || graphPageInteractionState(page) == "interaction_required") {
+		return errSessionInteractionRequired
+	}
 
 	deadline := time.Now().Add(30 * time.Second)
 	ticker := time.NewTicker(2 * time.Second)
@@ -1349,6 +1468,12 @@ func renewWebNotif(page playwright.Page, ctx playwright.BrowserContext, captured
 
 	for time.Now().Before(deadline) {
 		<-ticker.C
+		if activeContexts.isClosing() {
+			return errGraphCancelled
+		}
+		if !captured.browserVisible && isLoginURL(page.URL()) {
+			return errSessionInteractionRequired
+		}
 		captured.mu.Lock()
 		hasWeb := captured.webToken != ""
 		hasNotif := captured.notifToken != ""
@@ -1399,31 +1524,33 @@ func renewWebNotif(page playwright.Page, ctx playwright.BrowserContext, captured
 			notifyTokenCaptured("TEAMS_COOKIE")
 		}
 	}
+	return nil
 }
 
 // renewEdu navigates Teams to trigger EDU token request.
 func renewEdu(page playwright.Page, ctx playwright.BrowserContext, captured *tokens, showBrowser bool) error {
 	_, err := page.Goto("https://teams.microsoft.com/v2/",
-		playwright.PageGotoOptions{
-			Timeout:   playwright.Float(60000),
-			WaitUntil: playwright.WaitUntilStateDomcontentloaded,
-		},
+		playwright.PageGotoOptions{Timeout: playwright.Float(60000)},
 	)
 	if err != nil {
-		return fmt.Errorf("navigate to Teams: %w", err)
+		if activeContexts.isClosing() {
+			return errGraphCancelled
+		}
+		return fmt.Errorf("navigate to Teams: %w: %v", errGraphNetwork, err)
+	}
+	if isNetworkErrorURL(page.URL()) {
+		return errGraphNetwork
 	}
 
-	time.Sleep(3 * time.Second)
-	if isLoginURL(page.URL()) {
+	if isLoginURL(page.URL()) || (!showBrowser && graphPageInteractionState(page) == "interaction_required") {
 		if !showBrowser {
-			return fmt.Errorf("interactive login required; run ./lazyteams-auth --renew edu --show")
+			return errSessionInteractionRequired
 		}
 		fmt.Println("→ Waiting for interactive login and 2FA...")
 		page, err = waitForTeamsPage(ctx, 5*time.Minute)
 		if err != nil {
 			return err
 		}
-		time.Sleep(2 * time.Second)
 	}
 	waitForTeamsShell(page, 30*time.Second)
 	logPages("EDU pages before click", ctx.Pages())
@@ -1485,6 +1612,11 @@ func isLoginURL(rawURL string) bool {
 	return err == nil && parsed.Hostname() == "login.microsoftonline.com"
 }
 
+func isNetworkErrorURL(rawURL string) bool {
+	lower := strings.ToLower(strings.TrimSpace(rawURL))
+	return strings.HasPrefix(lower, "chrome-error://") || strings.HasPrefix(lower, "about:neterror")
+}
+
 func isTeamsURL(rawURL string) bool {
 	parsed, err := url.Parse(rawURL)
 	return err == nil && parsed.Hostname() == "teams.microsoft.com"
@@ -1523,9 +1655,6 @@ func logPages(label string, pages []playwright.Page) {
 func waitForTeamsShell(page playwright.Page, timeout time.Duration) {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if page.IsClosed() {
-			return
-		}
 		navigationCount, _ := page.Locator(`[role="navigation"]`).Count()
 		if navigationCount > 0 {
 			return
@@ -1540,12 +1669,8 @@ func clickAssignments(page playwright.Page, selectors []string, timeout time.Dur
 	var clickErrors []string
 	for time.Now().Before(deadline) {
 		for _, sel := range selectors {
-			remaining := time.Until(deadline)
-			if remaining <= 0 || page.IsClosed() {
-				return false, clickErrors
-			}
 			err := page.Locator(sel).First().Click(playwright.LocatorClickOptions{
-				Timeout: playwright.Float(float64(min(remaining, 1500*time.Millisecond)) / float64(time.Millisecond)),
+				Timeout: playwright.Float(1500),
 			})
 			if err == nil {
 				debugPrintf("→ Clicked Assignments sidebar (%s)\n", sel)
@@ -1561,9 +1686,6 @@ func clickAssignments(page playwright.Page, selectors []string, timeout time.Dur
 }
 
 func logTeamsDOM(page playwright.Page) {
-	if !debugMode {
-		return
-	}
 	snapshot, err := page.Locator("body").AriaSnapshot()
 	if err != nil {
 		debugPrintf("  ⚠ Could not capture Teams accessibility tree: %v\n", err)
@@ -1574,6 +1696,11 @@ func logTeamsDOM(page playwright.Page) {
 		snapshot = snapshot[:maxSnapshotLength] + "..."
 	}
 	debugPrintf("→ Teams accessibility tree:\n%s\n", snapshot)
+}
+
+func waitBeforeClosingBrowser() {
+	fmt.Println("Press Enter to close the browser...")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
 
 func graphCaptureNeeded(captured *tokens) bool {
@@ -1737,9 +1864,13 @@ func fullRenewal(pw *playwright.Playwright, page playwright.Page, ctx playwright
 		// in a visible window instead of continuing without Teams credentials.
 		captured.mu.Lock()
 		visible := captured.browserVisible
+		headlessOnly := captured.headlessOnly
 		captured.mu.Unlock()
 		if visible {
 			return page, ctx, errors.New("Teams sign-in was not completed")
+		}
+		if headlessOnly {
+			return page, ctx, errSessionInteractionRequired
 		}
 		var err error
 		page, ctx, captureResult, err = fullRenewalRelogin(pw, page, ctx, captured, sessionDir)
@@ -2060,7 +2191,7 @@ func graphPageInteractionState(page playwright.Page) string {
 	if !ok {
 		return ""
 	}
-	for _, marker := range []string{"consent required", "multi-factor authentication", "verify your identity", "pick an account", "select an account"} {
+	for _, marker := range []string{"consent required", "multi-factor authentication", "verify your identity", "pick an account", "select an account", "enter code", "more information required", "permissions requested"} {
 		if strings.Contains(text, marker) {
 			return "interaction_required"
 		}
@@ -2092,6 +2223,8 @@ func captureGraphCandidate(captured *tokens, token, requestURL, pageURL string) 
 }
 
 func tryExtractGraphTokenViaGraphExplorer(page playwright.Page, captured *tokens, autoClick bool) error {
+	seq := &graphSequence{}
+	captured.graphSeq = seq
 	page.On("request", func(req playwright.Request) {
 		authHeader := ""
 		for key, value := range req.Headers() {
@@ -2106,12 +2239,16 @@ func tryExtractGraphTokenViaGraphExplorer(page playwright.Page, captured *tokens
 			return
 		}
 		captureGraphCandidate(captured, candidate.Token, candidate.RequestURL, candidate.PageURL)
+		seq.candidate()
 	})
 
 	_, err := page.Goto("https://developer.microsoft.com/en-us/graph/graph-explorer",
 		playwright.PageGotoOptions{Timeout: playwright.Float(20000)},
 	)
 	if err != nil {
+		return errGraphNetwork
+	}
+	if isNetworkErrorURL(page.URL()) {
 		return errGraphNetwork
 	}
 
@@ -2122,6 +2259,7 @@ func tryExtractGraphTokenViaGraphExplorer(page playwright.Page, captured *tokens
 		return errGraphInteractionRequired
 	}
 
+	seq.markLogin(page)
 	if autoClick {
 		// Click "Run query" to trigger a request to graph.microsoft.com
 		// The request interceptor captures it automatically
@@ -2132,10 +2270,14 @@ func tryExtractGraphTokenViaGraphExplorer(page playwright.Page, captured *tokens
 		}
 
 		for _, sel := range selectors {
+			seq.mu.Lock()
+			seq.helperAttempt = true
+			seq.mu.Unlock()
 			err := page.Click(sel, playwright.PageClickOptions{
 				Timeout: playwright.Float(3000),
 			})
 			if err == nil {
+				seq.markQuery("run_query_helper")
 				if !eventMode {
 					time.Sleep(3 * time.Second)
 				}
@@ -2143,8 +2285,8 @@ func tryExtractGraphTokenViaGraphExplorer(page playwright.Page, captured *tokens
 			}
 		}
 	} else {
-		fmt.Println("→ Graph Explorer is open in a visible window. Sign in if it asks you to;")
-		fmt.Println("  if no token is captured, click 'Run query'.")
+		fmt.Println("→ First run detected. Waiting for you to sign in to Graph Explorer.")
+		fmt.Println("  Once signed in, click 'Run query' to capture the token.")
 		fmt.Println("  The helper will detect it automatically.")
 	}
 

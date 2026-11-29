@@ -34,6 +34,7 @@ var HelpData = []HelpCategory{
 			{Key: "g/G", Description: "Jump to top/bottom (End = latest message)"},
 			{Key: "Enter", Description: "Open selected item"},
 			{Key: "p", Description: "Set Presence / Status"},
+			{Key: "Ctrl+L", Description: "Auth / Sign in / Engine"},
 			{Key: "?", Description: "Toggle this help menu"},
 			{Key: "q", Description: "Quit application"},
 		},

@@ -49,11 +49,33 @@ func TestHomeDir(t *testing.T) {
 func TestConfigDir(t *testing.T) {
 	dir := t.TempDir()
 	setHome(t, dir, dir)
+	t.Setenv("LAZYTEAMS_CONFIG_DIR", "")
 
 	want := filepath.Join(dir, ".config", "lazyteams")
 	if got := ConfigDir(); got != want {
 		t.Errorf("ConfigDir() = %q, want %q", got, want)
 	}
+
+	custom := filepath.Join(dir, "isolated-dev")
+	t.Setenv("LAZYTEAMS_CONFIG_DIR", " "+custom+" ")
+	if got := ConfigDir(); got != custom {
+		t.Errorf("ConfigDir() with LAZYTEAMS_CONFIG_DIR = %q, want %q", got, custom)
+	}
+}
+
+func TestProfileLockAtIsolatesDistinctLocks(t *testing.T) {
+	dir := t.TempDir()
+	a, err := AcquireProfileLockAt(filepath.Join(dir, "sessions", "chromedp-chrome.lock"))
+	if err != nil {
+		t.Fatalf("acquire lock A: %v", err)
+	}
+	defer a.Release()
+
+	b, err := AcquireProfileLockAt(filepath.Join(dir, "browser-session.lock"))
+	if err != nil {
+		t.Fatalf("acquire distinct lock B: %v", err)
+	}
+	defer b.Release()
 }
 
 func TestProfileLockExcludesConcurrentHelper(t *testing.T) {

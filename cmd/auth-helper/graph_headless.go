@@ -208,14 +208,24 @@ func tryGraphHeadlessSignIn(page playwright.Page, captured *tokens) string {
 		}
 		if n == 1 {
 			account := graphAccount()
+			if account == "" {
+				account = discoverAccountIdentity(captured, helpers.ConfigDir()).AccountHint
+			}
 			if !graphUniqueVisible(button) || account == "" || graphChallenge(page) {
 				return "interaction_required"
 			}
 			if err := button.Click(playwright.LocatorClickOptions{Timeout: playwright.Float(3000)}); err != nil {
 				return "interaction_required"
 			}
+			if captured.graphSeq != nil {
+				captured.graphSeq.event("signin_clicked")
+			}
 			if !graphSelectAccount(page, account, graphMicrosoftOrigin) && !graphSignInCompleted(page, button, captured) {
 				return "interaction_required"
+			}
+			if captured.graphSeq != nil {
+				captured.graphSeq.event("account_selected")
+				captured.graphSeq.markLogin(page)
 			}
 			return ""
 		}

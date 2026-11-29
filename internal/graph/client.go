@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -208,14 +211,53 @@ type Client struct {
 	HTTPClient  *http.Client
 }
 
+type loopbackFixtureTransport struct {
+	base   http.RoundTripper
+	target *url.URL
+}
+
+func (t *loopbackFixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("X-Fixture-Original-Host", req.URL.Host)
+	clone.URL.Scheme = t.target.Scheme
+	clone.URL.Host = t.target.Host
+	clone.Host = t.target.Host
+	return t.base.RoundTrip(clone)
+}
+
+// parseLoopbackFixtureURL accepts only explicit local loopback http:// URLs
+// (for isolated offline TUI fixtures); all non-loopback URLs are rejected.
+func parseLoopbackFixtureURL(raw string) *url.URL {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil {
+		return nil
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return u
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return u
+	}
+	return nil
+}
+
 func NewClient(credentials *auth.CredentialSet) *Client {
+	var rt http.RoundTripper = &http.Transport{
+		MaxConnsPerHost: 10,
+		MaxIdleConns:    12,
+		IdleConnTimeout: 90 * time.Second,
+	}
+	if target := parseLoopbackFixtureURL(os.Getenv("LAZYTEAMS_FIXTURE_API_URL")); target != nil {
+		rt = &loopbackFixtureTransport{base: rt, target: target}
+	}
 	c := &Client{HTTPClient: &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			MaxConnsPerHost: 10,
-			MaxIdleConns:    12,
-			IdleConnTimeout: 90 * time.Second,
-		},
+		Timeout:   10 * time.Second,
+		Transport: rt,
 	}}
 	if credentials == nil {
 		credentials = &auth.CredentialSet{}

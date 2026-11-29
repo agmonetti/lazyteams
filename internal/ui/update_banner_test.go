@@ -92,8 +92,9 @@ func TestUpdateCheckMsgArmsBanner(t *testing.T) {
 }
 
 func TestUpdateCheckMsgIgnoresStaleVersion(t *testing.T) {
+	orig := version.Version
 	version.Version = "v9.9.9"
-	defer func() { version.Version = "dev" }()
+	defer func() { version.Version = orig }()
 
 	m := Model{}
 	updated, _ := m.Update(updateCheckMsg{latest: "v1.0.0"})
@@ -103,6 +104,20 @@ func TestUpdateCheckMsgIgnoresStaleVersion(t *testing.T) {
 	}
 	if !got.updateBannerUntil.IsZero() {
 		t.Error("updateBannerUntil must stay zero for stale update")
+	}
+}
+
+func TestUpdateCheckMsgIgnoresOlderStableForDevPrerelease(t *testing.T) {
+	orig := version.Version
+	version.Version = "v0.2.0-dev"
+	defer func() { version.Version = orig }()
+
+	m := Model{}
+	updated, cmd := m.Update(updateCheckMsg{latest: "v0.1.6"})
+	got := updated.(Model)
+	if got.latestVersion != "" || !got.updateBannerUntil.IsZero() || cmd != nil {
+		t.Fatalf("v0.2.0-dev must not advertise older stable v0.1.6 (latest=%q deadline=%v cmd=%v)",
+			got.latestVersion, got.updateBannerUntil, cmd != nil)
 	}
 }
 

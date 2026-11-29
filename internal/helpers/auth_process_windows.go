@@ -29,8 +29,8 @@ func prepareAuthProcess(cmd *exec.Cmd) (*authProcessTree, error) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	// Assign the helper to its job before it can spawn Playwright. Assigning
-	// a running helper races its first child and can leave an orphaned node.
+	// Assign the helper to its job before it can spawn browser children. Assigning
+	// a running helper races its first child and can leave an orphaned process.
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	return &authProcessTree{job: job}, nil
 }

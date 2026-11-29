@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/agmonetti/lazyteams/internal/helpers"
 )
@@ -17,6 +18,32 @@ type Preferences struct {
 	DMSectionCollapsed    bool                `json:"dmSectionCollapsed"`
 	GroupSectionCollapsed bool                `json:"groupSectionCollapsed"`
 	ShowFileInfo          bool                `json:"showFileInfo"`
+	AuthEngine            string              `json:"auth_engine,omitempty"`
+	AuthBrowser           string              `json:"auth_browser,omitempty"`
+	BrowserPath           string              `json:"browser_path,omitempty"`
+}
+
+func effectiveAuthEngine(p Preferences) (engine, source string) {
+	if v, ok := helpers.NormalizeAuthEngine(os.Getenv("LAZYTEAMS_AUTH_ENGINE")); ok {
+		return v, "env/cli"
+	}
+	if v, ok := helpers.NormalizeAuthEngine(p.AuthEngine); ok {
+		return v, "prefs"
+	}
+	return helpers.AuthEngineChromedp, "default"
+}
+
+// invalidPrefsAuthEngine returns the trimmed invalid auth_engine value stored
+// in prefs.json (if any) without mutating or overwriting prefs.json.
+func invalidPrefsAuthEngine(p Preferences) string {
+	raw := strings.TrimSpace(p.AuthEngine)
+	if raw == "" {
+		return ""
+	}
+	if _, ok := helpers.NormalizeAuthEngine(raw); ok {
+		return ""
+	}
+	return raw
 }
 
 func prefsPath() string {

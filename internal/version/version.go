@@ -19,7 +19,7 @@ import (
 // Version is the current build version. It defaults to "dev" and is meant to
 // be overridden at build time via:
 //
-//	go build -ldflags "-X github.com/agmonetti/lazyteams/internal/version.Version=v1.2.3" ./...
+//	go build -ldflags "-X github.com/agmonetti/lazyteams/internal/version.Version=v0.2.0" ./...
 var Version = "dev"
 
 // httpClient is the HTTP client used for the GitHub update check. The timeout
@@ -143,7 +143,10 @@ func parse(s string) [3]int {
 	}
 	var v [3]int
 	for i, part := range strings.SplitN(s, ".", 3) {
-		// Suffixes like "-beta" fail to parse and are ignored.
+		// Strip prerelease ("-dev", "-beta.1") and build metadata ("+...")
+		// so "v0.2.0-dev" parses as [0, 2, 0] instead of dropping patch to 0.
+		part, _, _ = strings.Cut(part, "-")
+		part, _, _ = strings.Cut(part, "+")
 		n, _ := strconv.Atoi(part)
 		v[i] = n
 	}

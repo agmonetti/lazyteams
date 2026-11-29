@@ -59,7 +59,7 @@ Most command-line Teams projects rely on simple public OAuth device flows that *
 Why are there two binaries (`lazyteams` and `lazyteams-auth`)?
 
 1. **The Problem:** In corporate and educational tenants (universities, hospitals, enterprises), IT administrators restrict third-party OAuth app registrations. Standard CLI clients fail with errors like `AADSTS65002` or require unattainable Global Admin consent.
-2. **The Solution:** `lazyteams-auth` launches an authentic, isolated browser session once. You sign in through your organization's official SSO portal (supporting 2FA, Duo, Authenticator, or hardware keys).
+2. **The Solution:** `lazyteams-auth` launches an authentic, isolated browser session once. By default in `v0.2.0`, it uses **`chromedp`** (direct Go CDP against an already-installed Chrome, Chromium, Edge, or Brave >= 120) with **Playwright (Firefox)** available as an opt-in fallback. You sign in through your organization's official SSO portal (supporting 2FA, Duo, Authenticator, or hardware keys) — either from the terminal or directly inside the TUI via **`Ctrl+L`**.
 3. **Headless TUI:** Once the session tokens are safely saved to `~/.config/lazyteams/tokens.env` (with restricted permissions `0600`), the main TUI (`lazyteams`) runs completely standalone in your terminal. Tokens are automatically refreshed in the background without interrupting your workflow.
 
 > [!NOTE]
@@ -74,9 +74,10 @@ Assignments before treating the renewal as successful. A failed request is shown
 as an Assignments error, not an empty assignment list or an endless renewal loop.
 
 Background EDU renewal has a **180-second deadline**, measured from helper startup.
-The supervisor bounds inherited output-pipe waits and stops its own helper/Node
+The supervisor bounds inherited output-pipe waits and stops its own helper
 process group on Unix (a Job Object on Windows); it does not kill other browser
-sessions by name or profile. Normal exit and interruption also close Playwright.
+sessions by name or profile. Normal exit and interruption also close the active
+browser session.
 
 For diagnosis, run `./lazyteams --debug` and inspect
 `~/.config/lazyteams/auth-helper.log`. To renew directly:
@@ -112,7 +113,7 @@ tar -xzf lazyteams-linux-amd64.tar.gz
 
 ### Option 2: Build from Source
 
-**Prerequisites:** Go 1.22+ and a Microsoft Teams account (Enterprise or Education).
+**Prerequisites:** Go 1.26.11+, a system Chromium-family browser (Chrome, Chromium, Edge, or Brave >= 120) for the default `chromedp` engine (or Playwright Firefox as opt-in), and a Microsoft Teams account (Enterprise or Education).
 
 ```bash
 # Clone the repository

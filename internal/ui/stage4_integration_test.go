@@ -40,7 +40,7 @@ func TestStage4TUICancellationSignalsAndDrainsHelper(t *testing.T) {
 	helper := filepath.Join(t.TempDir(), "fake-auth-helper")
 	started := fmt.Sprintf(`{"version":1,"event":"started","batch_id":"cancel","provider":"batch","generation":%d,"state":"running","duration_ms":0,"error_code":""}`, set.Generation)
 	cancelled := fmt.Sprintf(`{"version":1,"event":"cancelled","batch_id":"cancel","provider":"batch","generation":%d,"state":"cancelled","duration_ms":1,"error_code":"cancelled"}`, set.Generation)
-	script := fmt.Sprintf("#!/usr/bin/python3\nimport signal, sys, time\nprint(%q, flush=True)\ndef stop(signum, frame):\n    print(%q, flush=True)\n    sys.exit(1)\nsignal.signal(signal.SIGTERM, stop)\nsignal.signal(signal.SIGINT, stop)\nwhile True: time.sleep(10)\n", started, cancelled)
+	script := fmt.Sprintf("#!/usr/bin/python3\nimport signal, sys, time\ndef stop(signum, frame):\n    print(%q, flush=True)\n    sys.exit(1)\nsignal.signal(signal.SIGTERM, stop)\nsignal.signal(signal.SIGINT, stop)\nprint(%q, flush=True)\nwhile True: time.sleep(10)\n", cancelled, started)
 	if err := os.WriteFile(helper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
