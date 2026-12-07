@@ -1023,6 +1023,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, loadMessagesCmd(m.client, msg.teamID, msg.threadID, 200)
 
 	case navigateToChatMsg:
+		m.pendingThreadOpenID = msg.rootMsgID
 		m.chats = msg.chats
 		for i, c := range msg.chats {
 			if c.ID == msg.chatID {

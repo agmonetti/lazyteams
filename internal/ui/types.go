@@ -35,8 +35,9 @@ type navigateToThreadMsg struct {
 	rootMsgID string
 }
 type navigateToChatMsg struct {
-	chatID string
-	chats  []graph.Chat
+	chatID    string
+	chats     []graph.Chat
+	rootMsgID string
 }
 type markNotifReadMsg struct{ err error }
 

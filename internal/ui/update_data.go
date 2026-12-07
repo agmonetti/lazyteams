@@ -19,6 +19,25 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	if m.viewMode == ModeChat {
+		pendingTarget := m.pendingThreadOpenID
+		m.pendingThreadOpenID = ""
+
+		// Chats have no reply-chain threading like channels do, so landing on
+		// the exact message means positioning the cursor on it in the flat
+		// message list instead of opening a thread view.
+		landedOnChatCursor := false
+		if pendingTarget != "" && m.workspace == WorkspaceDMs {
+			validMsgs := validDMMessages(m.messages)
+			for i, candidate := range validMsgs {
+				if candidate.ID == pendingTarget {
+					m.messageCursor = i
+					m.cursorMode = true
+					landedOnChatCursor = true
+					break
+				}
+			}
+		}
+
 		var content string
 		msgsToRender := m.messages
 		if m.searchQuery != "" {
@@ -32,15 +51,29 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 		}
 		atBottom := m.viewport.AtBottom()
 		m.viewport.SetContent(content)
-		if atBottom || m.forceScrollBottom {
+		if landedOnChatCursor {
+			cursorLine := 0
+			for i, line := range strings.Split(content, "\n") {
+				if strings.HasPrefix(line, symCursor) {
+					cursorLine = i
+					break
+				}
+			}
+			target := cursorLine - m.viewport.Height/2
+			if target < 0 {
+				target = 0
+			}
+			m.viewport.SetYOffset(target)
+			m.forceScrollBottom = false
+		} else if atBottom || m.forceScrollBottom {
 			m.viewport.GotoBottom()
 			m.forceScrollBottom = false
 		}
 
 		justOpenedThread := false
-		if m.pendingThreadOpenID != "" {
+		if pendingTarget != "" && m.workspace != WorkspaceDMs {
 			for _, candidate := range m.messages {
-				if candidate.ID == m.pendingThreadOpenID {
+				if candidate.ID == pendingTarget {
 					m.threadParentID = candidate.ID
 					m.threadParentMsg = candidate
 					m.showThread = true
@@ -49,7 +82,6 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 					break
 				}
 			}
-			m.pendingThreadOpenID = ""
 		}
 
 		if m.showThread {

@@ -944,6 +944,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						cmds = append(cmds, loadMessagesCmd(m.client, teamID, n.SourceThread, 200))
 					case knownChat:
 						// Cache hit — the notification came from a 1:1/group chat, not a channel
+						m.pendingThreadOpenID = n.SourceRootMsg
 						m.selectedChat = chatIdx
 						m.workspace = WorkspaceDMs
 						m.focusLeft = false

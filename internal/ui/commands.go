@@ -1037,7 +1037,7 @@ func navigateToThreadCmd(client *graph.Client, teams []graph.Team, threadID stri
 		if err == nil {
 			for _, chat := range chats {
 				if chat.ID == threadID {
-					return navigateToChatMsg{chatID: threadID, chats: chats}
+					return navigateToChatMsg{chatID: threadID, chats: chats, rootMsgID: rootMsgID}
 				}
 			}
 		}
