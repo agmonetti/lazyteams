@@ -5,6 +5,7 @@ import (
 
 	"github.com/agmonetti/lazyteams/internal/graph"
 	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestHandleMessagesMsgOpensPendingThread(t *testing.T) {
@@ -30,6 +31,38 @@ func TestHandleMessagesMsgOpensPendingThread(t *testing.T) {
 	}
 	if got.pendingThreadOpenID != "" {
 		t.Fatalf("pendingThreadOpenID = %q, want cleared after being consumed", got.pendingThreadOpenID)
+	}
+}
+
+func TestGoToChannelKeyNavigatesToDMWhenSourceIsAChat(t *testing.T) {
+	m := Model{
+		workspace:     WorkspaceActivity,
+		focusLeft:     false,
+		viewport:      viewport.New(80, 20),
+		channelToTeam: make(map[string]string),
+		chats: []graph.Chat{
+			{ID: "other-chat"},
+			{ID: "19:self_other@unq.gbl.spaces"},
+		},
+		notifications: []graph.NotificationItem{
+			{ID: "n1", SourceThread: "19:self_other@unq.gbl.spaces"},
+		},
+	}
+
+	updated, cmd := m.handleKeyMsg(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	got := updated.(Model)
+
+	if got.workspace != WorkspaceDMs {
+		t.Fatalf("workspace = %v, want WorkspaceDMs", got.workspace)
+	}
+	if got.selectedChat != 1 {
+		t.Fatalf("selectedChat = %d, want 1", got.selectedChat)
+	}
+	if got.loadedConvID != "19:self_other@unq.gbl.spaces" {
+		t.Fatalf("loadedConvID = %q, want the chat ID", got.loadedConvID)
+	}
+	if cmd == nil {
+		t.Fatal("expected a command to load the chat's messages")
 	}
 }
 

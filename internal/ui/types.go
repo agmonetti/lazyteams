@@ -29,9 +29,14 @@ type selfChatDiscoveredMsg struct {
 }
 
 type navigateToThreadMsg struct {
-	threadID string
-	teamID   string
-	channels []graph.Channel
+	threadID  string
+	teamID    string
+	channels  []graph.Channel
+	rootMsgID string
+}
+type navigateToChatMsg struct {
+	chatID string
+	chats  []graph.Chat
 }
 type markNotifReadMsg struct{ err error }
 

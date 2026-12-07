@@ -912,10 +912,20 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if len(filtered) > 0 && m.selectedNotif >= 0 && m.selectedNotif < len(filtered) {
 				n := filtered[m.selectedNotif]
 				if n.SourceThread != "" {
-					m.pendingThreadOpenID = n.SourceRootMsg
-					teamID, known := m.channelToTeam[n.SourceThread]
-					if known {
+					teamID, knownChannel := m.channelToTeam[n.SourceThread]
+					chatIdx, knownChat := -1, false
+					if !knownChannel {
+						for i, c := range m.chats {
+							if c.ID == n.SourceThread {
+								chatIdx, knownChat = i, true
+								break
+							}
+						}
+					}
+					switch {
+					case knownChannel:
 						// Cache hit — direct navigation without network
+						m.pendingThreadOpenID = n.SourceRootMsg
 						for i, t := range m.teams {
 							if t.ID == teamID {
 								m.selectedTeam = i
@@ -932,9 +942,22 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						m.loadingMore = false
 						m.forceScrollBottom = true
 						cmds = append(cmds, loadMessagesCmd(m.client, teamID, n.SourceThread, 200))
-					} else {
-						// Cache miss — async search across all teams
-						cmds = append(cmds, navigateToThreadCmd(m.client, m.teams, n.SourceThread))
+					case knownChat:
+						// Cache hit — the notification came from a 1:1/group chat, not a channel
+						m.selectedChat = chatIdx
+						m.workspace = WorkspaceDMs
+						m.focusLeft = false
+						m.recalculateViewportHeight()
+						m.viewMode = ModeChat
+						m.loadedConvID = n.SourceThread
+						m.loading = true
+						m.messagesBackwardLink = ""
+						m.loadingMore = false
+						m.forceScrollBottom = true
+						cmds = append(cmds, loadMessagesCmd(m.client, "", n.SourceThread, 200))
+					default:
+						// Cache miss — async search across all teams' channels, then chats
+						cmds = append(cmds, navigateToThreadCmd(m.client, m.teams, n.SourceThread, n.SourceRootMsg))
 					}
 				}
 			}
