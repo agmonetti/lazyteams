@@ -37,17 +37,17 @@ func TestChatDisplayName(t *testing.T) {
 }
 
 func TestActivityTypeLabel(t *testing.T) {
-	for subtype, want := range map[string]string{
-		"assignmentPublishedNotification": "[ASSIGN] ",
-		"assignmentDueDateNotification":   "[DUE]    ",
-		"mention":                         "[@]      ",
-		"like":                            "[👍]     ",
-		"reply":                           "[REPLY]  ",
-		"channelMessage":                  "[MSG]    ",
-		"unknown":                         "[NOTIF]  ",
+	for activityType, want := range map[string]string{
+		"reply":          "[REPLY]  ",
+		"replyToReply":   "[REPLY]  ",
+		"mention":        "[@]      ",
+		"reaction":       "[👍]     ",
+		"reactionInChat": "[👍]     ",
+		"channelMessage": "[MSG]    ",
+		"unknown":        "[NOTIF]  ",
 	} {
-		if got := ActivityTypeLabel(subtype); got != want {
-			t.Errorf("ActivityTypeLabel(%q) = %q, want %q", subtype, got, want)
+		if got := ActivityTypeLabel(activityType); got != want {
+			t.Errorf("ActivityTypeLabel(%q) = %q, want %q", activityType, got, want)
 		}
 	}
 }

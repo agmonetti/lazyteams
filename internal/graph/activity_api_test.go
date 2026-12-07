@@ -105,6 +105,41 @@ func TestFetchNotificationsFollowsPagesAndKeepsReadActivity(t *testing.T) {
 	}
 }
 
+func TestFetchNotificationsParsesSourceRootMsgFromReplyChainId(t *testing.T) {
+	transport := &activityPageTransport{pages: map[string]string{
+		"first": `{
+			"messages": [{
+				"id": "1796266774953",
+				"sequenceId": 20,
+				"composetime": "2026-12-03T02:59:34Z",
+				"properties": {
+					"activity": {
+						"activityType": "reply",
+						"sourceUserImDisplayName": "Roberto",
+						"messagePreview": "Pronto.",
+						"sourceThreadId": "19:4567e869040f4628aefe018d4e3ac757@thread.skype",
+						"sourceReplyChainId": 1796230671421
+					},
+					"isread": "true"
+				}
+			}]
+		}`,
+	}}
+	client := NewClient(&auth.CredentialSet{Notif: auth.Credential{Token: "notif-token"}})
+	client.HTTPClient = &http.Client{Transport: transport}
+
+	items, err := client.FetchNotifications()
+	if err != nil {
+		t.Fatalf("FetchNotifications() error = %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("FetchNotifications() returned %d items, want 1", len(items))
+	}
+	if items[0].SourceRootMsg != "1796230671421" {
+		t.Errorf("SourceRootMsg = %q, want %q", items[0].SourceRootMsg, "1796230671421")
+	}
+}
+
 func TestFetchNotificationsRejectsUntrustedBackwardLink(t *testing.T) {
 	transport := &activityPageTransport{pages: map[string]string{
 		"first": `{"messages": [], "_metadata": {"backwardLink": "https://evil.example/notifications"}}`,

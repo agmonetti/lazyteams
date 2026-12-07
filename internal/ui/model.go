@@ -278,6 +278,11 @@ type Model struct {
 	threadCursor    int // 0 = parent, 1..N = replies
 	isReplyTyping   bool
 
+	// pendingThreadOpenID is the root message ID a notification's "go to
+	// channel" navigation wants to land on exactly; consumed (found or not)
+	// by the next messagesMsg so it never leaks into unrelated loads.
+	pendingThreadOpenID string
+
 	// Reactions
 	showReactionPicker bool
 	reactionCursor     int

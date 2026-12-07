@@ -912,6 +912,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if len(filtered) > 0 && m.selectedNotif >= 0 && m.selectedNotif < len(filtered) {
 				n := filtered[m.selectedNotif]
 				if n.SourceThread != "" {
+					m.pendingThreadOpenID = n.SourceRootMsg
 					teamID, known := m.channelToTeam[n.SourceThread]
 					if known {
 						// Cache hit — direct navigation without network

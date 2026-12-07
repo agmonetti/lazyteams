@@ -37,10 +37,28 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 			m.forceScrollBottom = false
 		}
 
+		justOpenedThread := false
+		if m.pendingThreadOpenID != "" {
+			for _, candidate := range m.messages {
+				if candidate.ID == m.pendingThreadOpenID {
+					m.threadParentID = candidate.ID
+					m.threadParentMsg = candidate
+					m.showThread = true
+					m.threadCursor = 0
+					justOpenedThread = true
+					break
+				}
+			}
+			m.pendingThreadOpenID = ""
+		}
+
 		if m.showThread {
 			replies := repliesFor(m.messages, m.threadParentID)
 			threadContent := formatThread(m.threadParentMsg, replies, m.threadViewport.Width, m.userName, m.threadCursor, true)
 			m.threadViewport.SetContent(threadContent)
+			if justOpenedThread {
+				m.threadViewport.GotoTop()
+			}
 		}
 
 		// Mark conversation as read (fire-and-forget)
