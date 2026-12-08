@@ -140,6 +140,46 @@ func TestFetchNotificationsParsesSourceRootMsgFromReplyChainId(t *testing.T) {
 	}
 }
 
+func TestFetchNotificationsFallsBackToSourceMessageIdWhenReplyChainIdMissing(t *testing.T) {
+	// Real chat (DM/group) notifications were observed always carrying both
+	// sourceReplyChainId and sourceMessageId (equal, since chats have no
+	// reply-chain threading). This guards the case where a payload only has
+	// sourceMessageId, so the "go to exact message" jump still has a target.
+	transport := &activityPageTransport{pages: map[string]string{
+		"first": `{
+			"messages": [{
+				"id": "1796757521287",
+				"sequenceId": 20,
+				"composetime": "2026-12-08T19:18:41Z",
+				"properties": {
+					"activity": {
+						"activityType": "mention",
+						"activitySubtype": "person",
+						"sourceUserImDisplayName": "Elaine",
+						"messagePreview": "Daniel Resende",
+						"sourceThreadId": "19:64aee168384342618036da1e8ef1d340@thread.skype",
+						"sourceMessageId": 1796757521287
+					},
+					"isread": false
+				}
+			}]
+		}`,
+	}}
+	client := NewClient(&auth.CredentialSet{Notif: auth.Credential{Token: "notif-token"}})
+	client.HTTPClient = &http.Client{Transport: transport}
+
+	items, err := client.FetchNotifications()
+	if err != nil {
+		t.Fatalf("FetchNotifications() error = %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("FetchNotifications() returned %d items, want 1", len(items))
+	}
+	if items[0].SourceRootMsg != "1796757521287" {
+		t.Errorf("SourceRootMsg = %q, want %q (fallback to sourceMessageId)", items[0].SourceRootMsg, "1796757521287")
+	}
+}
+
 func TestFetchNotificationsRejectsUntrustedBackwardLink(t *testing.T) {
 	transport := &activityPageTransport{pages: map[string]string{
 		"first": `{"messages": [], "_metadata": {"backwardLink": "https://evil.example/notifications"}}`,

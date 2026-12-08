@@ -20,7 +20,7 @@ type NotificationItem struct {
 	IsRead        bool
 	SourceThread  string
 	SequenceID    string
-	SourceRootMsg string // root post's message ID (sourceReplyChainId); "" if unknown
+	SourceRootMsg string // root post's message ID (sourceReplyChainId, falling back to sourceMessageId); "" if unknown
 }
 
 type activityResponse struct {
@@ -36,6 +36,7 @@ type activityResponse struct {
 				MessagePreview          string      `json:"messagePreview"`
 				SourceThreadId          string      `json:"sourceThreadId"`
 				SourceReplyChainId      json.Number `json:"sourceReplyChainId"`
+				SourceMessageId         json.Number `json:"sourceMessageId"`
 			} `json:"activity"`
 			IsRead json.RawMessage `json:"isread"`
 		} `json:"properties"`
@@ -114,6 +115,16 @@ func (c *Client) FetchNotifications() ([]NotificationItem, error) {
 
 			preview := strings.TrimSpace(cleanHTML(act.MessagePreview))
 
+			// Chat (DM/group) notifications have no reply-chain threading, but
+			// were observed always carrying sourceMessageId too (equal to
+			// sourceReplyChainId when present). Falling back to it keeps the
+			// "go to exact message" jump working if a payload ever omits
+			// sourceReplyChainId.
+			rootMsg := act.SourceReplyChainId.String()
+			if rootMsg == "" {
+				rootMsg = act.SourceMessageId.String()
+			}
+
 			// Parse isread (can be bool or string)
 			isRead := false
 			if raw := msg.Properties.IsRead; len(raw) > 0 {
@@ -137,7 +148,7 @@ func (c *Client) FetchNotifications() ([]NotificationItem, error) {
 				Preview:       preview,
 				Timestamp:     parseArrivalTime(msg.Composetime, msg.ID),
 				SourceThread:  act.SourceThreadId,
-				SourceRootMsg: act.SourceReplyChainId.String(),
+				SourceRootMsg: rootMsg,
 				IsRead:        isRead,
 			})
 		}
