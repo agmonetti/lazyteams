@@ -115,3 +115,62 @@ func TestHandleMessagesMsgIgnoresPendingThreadWhenTargetNotLoaded(t *testing.T) 
 		t.Fatalf("pendingThreadOpenID = %q, want cleared even when the target was not found", got.pendingThreadOpenID)
 	}
 }
+
+func TestHandleMessagesMsgDiscardsStaleConversationResponse(t *testing.T) {
+	staleMsgs := []graph.Message{{ID: "stale", RootMessageID: "stale"}}
+	currentMsgs := []graph.Message{{ID: "current", RootMessageID: "current"}}
+
+	m := Model{
+		workspace:           WorkspaceTeams,
+		viewMode:            ModeChat,
+		viewport:            viewport.New(80, 20),
+		threadViewport:      viewport.New(80, 20),
+		loadedConvID:        "convB",
+		messages:            currentMsgs,
+		pendingThreadOpenID: "target-in-convB",
+	}
+
+	// A late response for convA (e.g. a background refresh that started
+	// before the user opened convB) must not overwrite convB's state.
+	updated, cmd := m.handleMessagesMsg(messagesMsg{conversationID: "convA", messages: staleMsgs})
+	got := updated.(Model)
+
+	if len(got.messages) != 1 || got.messages[0].ID != "current" {
+		t.Fatalf("messages = %v, want unchanged convB messages", got.messages)
+	}
+	if got.pendingThreadOpenID != "target-in-convB" {
+		t.Fatalf("pendingThreadOpenID = %q, want preserved for convB", got.pendingThreadOpenID)
+	}
+	if cmd != nil {
+		t.Fatal("expected no command for a discarded stale response")
+	}
+}
+
+func TestHandleMessagesMsgPreservesDMSelectionByIDAcrossRefresh(t *testing.T) {
+	older := graph.Message{ID: "m1", Body: "oi"}
+	selected := graph.Message{ID: "m2", Body: "mensagem selecionada"}
+
+	m := Model{
+		workspace:    WorkspaceDMs,
+		viewMode:     ModeChat,
+		viewport:     viewport.New(80, 20),
+		loadedConvID: "chatA",
+		// messages come newest-first; "selected" (m2) is currently picked (index 0)
+		messages:      []graph.Message{selected, older},
+		cursorMode:    true,
+		messageCursor: 0,
+	}
+
+	// A refresh arrives with a brand new message prepended ahead of m2.
+	newer := graph.Message{ID: "m3", Body: "nova mensagem"}
+	updated, _ := m.handleMessagesMsg(messagesMsg{conversationID: "chatA", messages: []graph.Message{newer, selected, older}})
+	got := updated.(Model)
+
+	validMsgs := validDMMessages(got.messages)
+	if got.messageCursor < 0 || got.messageCursor >= len(validMsgs) {
+		t.Fatalf("messageCursor = %d out of range", got.messageCursor)
+	}
+	if validMsgs[got.messageCursor].ID != "m2" {
+		t.Fatalf("selected message after refresh = %q, want %q (selection must follow the message ID, not the raw index)", validMsgs[got.messageCursor].ID, "m2")
+	}
+}

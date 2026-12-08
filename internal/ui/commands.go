@@ -1011,7 +1011,7 @@ func removeAssignmentResourceCmd(client *graph.Client, a graph.Assignment, resou
 	}
 }
 
-func navigateToThreadCmd(client *graph.Client, teams []graph.Team, threadID string, rootMsgID string) tea.Cmd {
+func navigateToThreadCmd(client *graph.Client, teams []graph.Team, threadID string, rootMsgID string, requestID int) tea.Cmd {
 	return func() tea.Msg {
 		if err := requireCapability(client, CapabilityGraph); err != nil {
 			return nil
@@ -1028,6 +1028,7 @@ func navigateToThreadCmd(client *graph.Client, teams []graph.Team, threadID stri
 						teamID:    team.ID,
 						channels:  channels,
 						rootMsgID: rootMsgID,
+						requestID: requestID,
 					}
 				}
 			}
@@ -1037,7 +1038,7 @@ func navigateToThreadCmd(client *graph.Client, teams []graph.Team, threadID stri
 		if err == nil {
 			for _, chat := range chats {
 				if chat.ID == threadID {
-					return navigateToChatMsg{chatID: threadID, chats: chats, rootMsgID: rootMsgID}
+					return navigateToChatMsg{chatID: threadID, chats: chats, rootMsgID: rootMsgID, requestID: requestID}
 				}
 			}
 		}
@@ -1312,7 +1313,7 @@ func loadMessagesCmd(client *graph.Client, teamID, channelID string, pageSize in
 			return messagesErrMsg{err: err, conversationID: channelID, partialMsgs: msgs}
 		}
 
-		return messagesMsg{messages: msgs, backwardLink: link}
+		return messagesMsg{messages: msgs, backwardLink: link, conversationID: channelID}
 	}
 }
 

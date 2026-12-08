@@ -116,6 +116,11 @@ type channelsMsg struct {
 type messagesMsg struct {
 	messages     []graph.Message
 	backwardLink string // empty if no more pages
+	// conversationID is the channel/chat ID this response was requested for.
+	// handleMessagesMsg discards the response when it no longer matches
+	// m.loadedConvID, so a late refresh of a conversation the user has since
+	// navigated away from can't overwrite the one now on screen.
+	conversationID string
 }
 
 type notificationsMsg struct {
@@ -282,6 +287,18 @@ type Model struct {
 	// channel" navigation wants to land on exactly; consumed (found or not)
 	// by the next messagesMsg so it never leaks into unrelated loads.
 	pendingThreadOpenID string
+
+	// pendingChannelOpenID is the channel ID a cached-team notification jump
+	// is waiting for: the team was known but its channel list wasn't loaded
+	// in memory yet, so loadChannelsCmd was dispatched first. Consumed by the
+	// next channelsMsg, which selects the channel and loads its messages.
+	pendingChannelOpenID string
+
+	// navRequestID tags the in-flight cache-miss notification lookup
+	// (navigateToThreadCmd). It's bumped whenever that lookup is superseded
+	// by another navigation, so a late-arriving result can recognize it's
+	// stale and avoid teleporting the user back to where it pointed.
+	navRequestID int
 
 	// Reactions
 	showReactionPicker bool
