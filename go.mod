@@ -1,6 +1,6 @@
 module github.com/agmonetti/lazyteams
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/charmbracelet/bubbles v1.0.0
@@ -10,8 +10,8 @@ require (
 	github.com/chromedp/cdproto v0.160.1
 	github.com/chromedp/chromedp v0.24.0
 	github.com/mattn/go-runewidth v0.0.27
-	github.com/mxschmitt/playwright-go v0.6100.0
-	golang.org/x/sys v0.49.0
+	github.com/mxschmitt/playwright-go v0.6401.0
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -29,7 +29,6 @@ require (
 	github.com/deckarep/golang-set/v2 v2.9.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.6.0 // indirect
 	github.com/erikgeiser/coninput v0.0.0-20211004153227-1c3628e74d0f // indirect
-	github.com/go-jose/go-jose/v3 v3.0.5 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
 	github.com/go-stack/stack v1.8.1 // indirect
 	github.com/gorilla/css v1.0.1 // indirect
@@ -46,7 +45,7 @@ require (
 	github.com/yuin/goldmark v1.8.5 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
 	go.mongodb.org/mongo-driver v1.17.9 // indirect
-	golang.org/x/net v0.61.0 // indirect
-	golang.org/x/term v0.47.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
