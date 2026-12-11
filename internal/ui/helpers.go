@@ -661,6 +661,15 @@ func (m *Model) resetSearchState() {
 	m.searchCursor = 0
 }
 
+// supersedeNavigation invalidates any in-flight notification jump: a late
+// cache-miss lookup is discarded via navRequestID, and pending channel/thread
+// targets are dropped so a later channelsMsg/messagesMsg can't act on them.
+func (m *Model) supersedeNavigation() {
+	m.navRequestID++
+	m.pendingChannelOpenID = ""
+	m.pendingThreadOpenID = ""
+}
+
 func (m *Model) recalculateViewportHeight() {
 	if !m.ready || m.height == 0 {
 		return

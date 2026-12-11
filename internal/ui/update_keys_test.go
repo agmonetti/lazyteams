@@ -252,3 +252,31 @@ func TestEnterOpeningChannelClearsSearchFilter(t *testing.T) {
 		t.Fatalf("searchCursor = %d, want 0", got.searchCursor)
 	}
 }
+
+func TestSupersedingNavigationDropsPendingChannelOpen(t *testing.T) {
+	// Pressing "o" on a cached-team notification may defer to a channelsMsg;
+	// if the user navigates elsewhere first, that late channelsMsg must not
+	// still open the target channel.
+	m := Model{
+		teams:                []graph.Team{{ID: "team2"}},
+		channelToTeam:        map[string]string{},
+		pendingChannelOpenID: "chanB",
+		pendingThreadOpenID:  "root1",
+	}
+	m.supersedeNavigation()
+
+	updated, cmd := m.handleChannelsMsg(channelsMsg{teamID: "team2", channels: []graph.Channel{
+		{ID: "chanA"}, {ID: "chanB"},
+	}})
+	got := updated.(Model)
+
+	if got.loadedConvID == "chanB" {
+		t.Fatal("stale pending channel open was applied after navigation was superseded")
+	}
+	if got.pendingThreadOpenID != "" {
+		t.Fatalf("pendingThreadOpenID = %q, want cleared", got.pendingThreadOpenID)
+	}
+	if cmd != nil {
+		t.Fatal("expected no message load for a superseded jump")
+	}
+}

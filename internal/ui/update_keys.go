@@ -357,7 +357,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursorMode {
 			return m, nil
 		}
-		m.navRequestID++ // supersede any in-flight notification lookup
+		m.supersedeNavigation()
 		m.workspace = WorkspaceTeams
 		m.focusLeft = true
 		m.focusList = 0
@@ -382,7 +382,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursorMode {
 			return m, nil
 		}
-		m.navRequestID++ // supersede any in-flight notification lookup
+		m.supersedeNavigation()
 		m.workspace = WorkspaceDMs
 		m.focusLeft = true
 		m.cursorOnDMHeader = true
@@ -416,7 +416,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursorMode {
 			return m, nil
 		}
-		m.navRequestID++ // supersede any in-flight notification lookup
+		m.supersedeNavigation()
 		m.workspace = WorkspaceActivity
 		m.focusLeft = true
 		m.cursorOnDMHeader = false
@@ -431,7 +431,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.cursorMode {
 			return m, nil
 		}
-		m.navRequestID++ // supersede any in-flight notification lookup
+		m.supersedeNavigation()
 		m.workspace = WorkspaceAssignments
 		m.focusLeft = true
 		m.cursorOnDMHeader = false
@@ -939,7 +939,8 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						// Cache hit — direct navigation without network. Bump
 						// navRequestID too: it supersedes any slower cache-miss
 						// lookup still in flight from a previous notification.
-						m.navRequestID++
+						m.supersedeNavigation()
+						m.resetSearchState()
 						m.pendingThreadOpenID = n.SourceRootMsg
 						for i, t := range m.teams {
 							if t.ID == teamID {
@@ -980,7 +981,8 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						// Cache hit — the notification came from a 1:1/group chat,
 						// not a channel. See the knownChannel case for why
 						// navRequestID is bumped here too.
-						m.navRequestID++
+						m.supersedeNavigation()
+						m.resetSearchState()
 						m.pendingThreadOpenID = n.SourceRootMsg
 						m.selectedChat = chatIdx
 						m.workspace = WorkspaceDMs
@@ -998,7 +1000,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						// chats. navRequestID is bumped so a slow lookup that's
 						// since been superseded by another navigation recognizes
 						// itself as stale when it finally resolves.
-						m.navRequestID++
+						m.supersedeNavigation()
 						cmds = append(cmds, navigateToThreadCmd(m.client, m.teams, n.SourceThread, n.SourceRootMsg, m.navRequestID))
 					}
 				}
@@ -1243,7 +1245,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		} else if m.focusLeft && m.workspace == WorkspaceDMs && len(m.chats) > 0 {
-			m.navRequestID++ // supersede any in-flight notification lookup
+			m.supersedeNavigation()
 			m.resetSearchState()
 			m.loading = true
 			m.focusLeft = false
@@ -1269,7 +1271,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.focusList = 1
 			}
 		} else if m.focusLeft && m.focusList == 1 && len(m.channels) > 0 {
-			m.navRequestID++ // supersede any in-flight notification lookup
+			m.supersedeNavigation()
 			m.resetSearchState()
 			m.loading = true
 			m.focusLeft = false

@@ -998,6 +998,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.requestID != m.navRequestID {
 			return m, nil // superseded by a newer navigation; discard
 		}
+		m.resetSearchState()
 		m.pendingThreadOpenID = msg.rootMsgID
 		for _, ch := range msg.channels {
 			m.channelToTeam[ch.ID] = msg.teamID
@@ -1029,6 +1030,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.requestID != m.navRequestID {
 			return m, nil // superseded by a newer navigation; discard
 		}
+		m.resetSearchState()
 		m.pendingThreadOpenID = msg.rootMsgID
 		m.chats = msg.chats
 		for i, c := range msg.chats {
