@@ -551,3 +551,18 @@ func TestPartialRenewalKeepsOtherProviders(t *testing.T) {
 	}
 	expectOnlyChanged("rejected graph renewal", before)
 }
+
+func TestMetadataCompatibleTreatsAPIURIAudienceAsSameResource(t *testing.T) {
+	// Microsoft moved the EDU audience from "<GUID>" to "api://<GUID>"; a
+	// renewal with the new form must still merge onto the stored credential.
+	old := Credential{Account: "oid", Tenant: "tid", Origin: "browser", Resource: "8f348934-64be-4bb2-bc16-c54c96789f43", Application: "app"}
+	incoming := old
+	incoming.Resource = "api://8f348934-64be-4bb2-bc16-c54c96789f43"
+	if !MetadataCompatible(old, incoming) {
+		t.Fatal("api:// audience form should be compatible with the bare GUID form")
+	}
+	incoming.Resource = "api://00000000-0000-0000-0000-000000000000"
+	if MetadataCompatible(old, incoming) {
+		t.Fatal("a different resource must still be rejected")
+	}
+}

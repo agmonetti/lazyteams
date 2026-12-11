@@ -636,8 +636,15 @@ func normalizeAccountHint(value string) string {
 // MetadataCompatible rejects a replacement when known identity or access
 // boundaries contradict the existing credential. Unknown incoming metadata
 // never erases known values.
+// canonicalResource treats an app-ID audience and its "api://" URI form as
+// the same resource. Microsoft switched the EDU token audience from the bare
+// GUID to "api://<GUID>" in December 2026; both identify the same API.
+func canonicalResource(resource string) string {
+	return strings.TrimPrefix(resource, "api://")
+}
+
 func MetadataCompatible(old, incoming Credential) bool {
-	pairs := [][2]string{{old.Account, incoming.Account}, {old.Tenant, incoming.Tenant}, {old.Origin, incoming.Origin}, {old.Resource, incoming.Resource}, {old.Application, incoming.Application}}
+	pairs := [][2]string{{old.Account, incoming.Account}, {old.Tenant, incoming.Tenant}, {old.Origin, incoming.Origin}, {canonicalResource(old.Resource), canonicalResource(incoming.Resource)}, {old.Application, incoming.Application}}
 	for i, pair := range pairs {
 		if pair[0] != "" && pair[1] != "" && pair[0] != pair[1] {
 			if i == 2 && pair[0] == "browser" && pair[1] == "graph_explorer" {
