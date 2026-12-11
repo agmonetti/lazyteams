@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -105,6 +106,81 @@ func TestFetchNotificationsFollowsPagesAndKeepsReadActivity(t *testing.T) {
 	}
 }
 
+func TestFetchNotificationsParsesSourceRootMsgFromReplyChainId(t *testing.T) {
+	transport := &activityPageTransport{pages: map[string]string{
+		"first": `{
+			"messages": [{
+				"id": "1796266774953",
+				"sequenceId": 20,
+				"composetime": "2026-12-03T02:59:34Z",
+				"properties": {
+					"activity": {
+						"activityType": "reply",
+						"sourceUserImDisplayName": "Roberto",
+						"messagePreview": "Pronto.",
+						"sourceThreadId": "19:4567e869040f4628aefe018d4e3ac757@thread.skype",
+						"sourceReplyChainId": 1796230671421
+					},
+					"isread": "true"
+				}
+			}]
+		}`,
+	}}
+	client := NewClient(&auth.CredentialSet{Notif: auth.Credential{Token: "notif-token"}})
+	client.HTTPClient = &http.Client{Transport: transport}
+
+	items, err := client.FetchNotifications()
+	if err != nil {
+		t.Fatalf("FetchNotifications() error = %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("FetchNotifications() returned %d items, want 1", len(items))
+	}
+	if items[0].SourceRootMsg != "1796230671421" {
+		t.Errorf("SourceRootMsg = %q, want %q", items[0].SourceRootMsg, "1796230671421")
+	}
+}
+
+func TestFetchNotificationsFallsBackToSourceMessageIdWhenReplyChainIdMissing(t *testing.T) {
+	// Real chat (DM/group) notifications were observed always carrying both
+	// sourceReplyChainId and sourceMessageId (equal, since chats have no
+	// reply-chain threading). This guards the case where a payload only has
+	// sourceMessageId, so the "go to exact message" jump still has a target.
+	transport := &activityPageTransport{pages: map[string]string{
+		"first": `{
+			"messages": [{
+				"id": "1796757521287",
+				"sequenceId": 20,
+				"composetime": "2026-12-08T19:18:41Z",
+				"properties": {
+					"activity": {
+						"activityType": "mention",
+						"activitySubtype": "person",
+						"sourceUserImDisplayName": "Elaine",
+						"messagePreview": "Daniel Resende",
+						"sourceThreadId": "19:64aee168384342618036da1e8ef1d340@thread.skype",
+						"sourceMessageId": 1796757521287
+					},
+					"isread": false
+				}
+			}]
+		}`,
+	}}
+	client := NewClient(&auth.CredentialSet{Notif: auth.Credential{Token: "notif-token"}})
+	client.HTTPClient = &http.Client{Transport: transport}
+
+	items, err := client.FetchNotifications()
+	if err != nil {
+		t.Fatalf("FetchNotifications() error = %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("FetchNotifications() returned %d items, want 1", len(items))
+	}
+	if items[0].SourceRootMsg != "1796757521287" {
+		t.Errorf("SourceRootMsg = %q, want %q (fallback to sourceMessageId)", items[0].SourceRootMsg, "1796757521287")
+	}
+}
+
 func TestFetchNotificationsRejectsUntrustedBackwardLink(t *testing.T) {
 	transport := &activityPageTransport{pages: map[string]string{
 		"first": `{"messages": [], "_metadata": {"backwardLink": "https://evil.example/notifications"}}`,
@@ -117,5 +193,60 @@ func TestFetchNotificationsRejectsUntrustedBackwardLink(t *testing.T) {
 	}
 	if len(transport.requests) != 1 {
 		t.Fatalf("request count = %d, want 1", len(transport.requests))
+	}
+}
+
+func TestFetchNotificationsToleratesNonNumericSourceIDs(t *testing.T) {
+	// An empty or malformed ID must not fail the whole page decode; the
+	// notification should still be listed, just without a jump target.
+	transport := &activityPageTransport{pages: map[string]string{
+		"first": `{
+			"messages": [{
+				"id": "1796266774953",
+				"sequenceId": 20,
+				"composetime": "2026-12-03T02:59:34Z",
+				"properties": {
+					"activity": {
+						"activityType": "reply",
+						"sourceUserImDisplayName": "Roberto",
+						"messagePreview": "Pronto.",
+						"sourceThreadId": "19:abc@thread.skype",
+						"sourceReplyChainId": "",
+						"sourceMessageId": "1796230671421"
+					},
+					"isread": "true"
+				}
+			}]
+		}`,
+	}}
+	client := NewClient(&auth.CredentialSet{Notif: auth.Credential{Token: "notif-token"}})
+	client.HTTPClient = &http.Client{Transport: transport}
+
+	items, err := client.FetchNotifications()
+	if err != nil {
+		t.Fatalf("FetchNotifications() error = %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("FetchNotifications() returned %d items, want 1", len(items))
+	}
+	if items[0].SourceRootMsg != "1796230671421" {
+		t.Errorf("SourceRootMsg = %q, want fallback to sourceMessageId", items[0].SourceRootMsg)
+	}
+}
+
+func TestParseActivityID(t *testing.T) {
+	cases := map[string]string{
+		``:          "",
+		`null`:      "",
+		`""`:        "",
+		`123`:       "123",
+		`"456"`:     "456",
+		`{"x":1}`:   "",
+		`"abc:def"`: "abc:def",
+	}
+	for in, want := range cases {
+		if got := parseActivityID(json.RawMessage(in)); got != want {
+			t.Errorf("parseActivityID(%s) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -11,15 +11,16 @@ import (
 )
 
 type NotificationItem struct {
-	ID           string
-	ActivityType string
-	Subtype      string
-	SenderName   string
-	Preview      string
-	Timestamp    time.Time
-	IsRead       bool
-	SourceThread string
-	SequenceID   string
+	ID            string
+	ActivityType  string
+	Subtype       string
+	SenderName    string
+	Preview       string
+	Timestamp     time.Time
+	IsRead        bool
+	SourceThread  string
+	SequenceID    string
+	SourceRootMsg string // root post's message ID (sourceReplyChainId, falling back to sourceMessageId); "" if unknown
 }
 
 type activityResponse struct {
@@ -29,11 +30,13 @@ type activityResponse struct {
 		Composetime string `json:"composetime"`
 		Properties  struct {
 			Activity *struct {
-				ActivityType            string `json:"activityType"`
-				ActivitySubtype         string `json:"activitySubtype"`
-				SourceUserImDisplayName string `json:"sourceUserImDisplayName"`
-				MessagePreview          string `json:"messagePreview"`
-				SourceThreadId          string `json:"sourceThreadId"`
+				ActivityType            string          `json:"activityType"`
+				ActivitySubtype         string          `json:"activitySubtype"`
+				SourceUserImDisplayName string          `json:"sourceUserImDisplayName"`
+				MessagePreview          string          `json:"messagePreview"`
+				SourceThreadId          string          `json:"sourceThreadId"`
+				SourceReplyChainId      json.RawMessage `json:"sourceReplyChainId"`
+				SourceMessageId         json.RawMessage `json:"sourceMessageId"`
 			} `json:"activity"`
 			IsRead json.RawMessage `json:"isread"`
 		} `json:"properties"`
@@ -112,6 +115,16 @@ func (c *Client) FetchNotifications() ([]NotificationItem, error) {
 
 			preview := strings.TrimSpace(cleanHTML(act.MessagePreview))
 
+			// Chat (DM/group) notifications have no reply-chain threading, but
+			// were observed always carrying sourceMessageId too (equal to
+			// sourceReplyChainId when present). Falling back to it keeps the
+			// "go to exact message" jump working if a payload ever omits
+			// sourceReplyChainId.
+			rootMsg := parseActivityID(act.SourceReplyChainId)
+			if rootMsg == "" {
+				rootMsg = parseActivityID(act.SourceMessageId)
+			}
+
 			// Parse isread (can be bool or string)
 			isRead := false
 			if raw := msg.Properties.IsRead; len(raw) > 0 {
@@ -127,15 +140,16 @@ func (c *Client) FetchNotifications() ([]NotificationItem, error) {
 			}
 
 			items = append(items, NotificationItem{
-				ID:           msg.ID,
-				SequenceID:   fmt.Sprintf("%d", msg.SequenceID),
-				ActivityType: act.ActivityType,
-				Subtype:      act.ActivitySubtype,
-				SenderName:   act.SourceUserImDisplayName,
-				Preview:      preview,
-				Timestamp:    parseArrivalTime(msg.Composetime, msg.ID),
-				SourceThread: act.SourceThreadId,
-				IsRead:       isRead,
+				ID:            msg.ID,
+				SequenceID:    fmt.Sprintf("%d", msg.SequenceID),
+				ActivityType:  act.ActivityType,
+				Subtype:       act.ActivitySubtype,
+				SenderName:    act.SourceUserImDisplayName,
+				Preview:       preview,
+				Timestamp:     parseArrivalTime(msg.Composetime, msg.ID),
+				SourceThread:  act.SourceThreadId,
+				SourceRootMsg: rootMsg,
+				IsRead:        isRead,
 			})
 		}
 
@@ -174,18 +188,36 @@ func (c *Client) MarkNotificationRead(msgID string) error {
 	return nil
 }
 
-func ActivityTypeLabel(subtype string) string {
-	switch subtype {
-	case "assignmentPublishedNotification":
-		return "[ASSIGN] "
-	case "assignmentDueDateNotification":
-		return "[DUE]    "
+// ActivityTypeLabel picks a short tag for a notification based on
+// activityType ("reply", "mention", "reaction", ...). activitySubtype is
+// only a refinement (which reaction emoji, which mention kind) and is empty
+// for plain replies, so it isn't a usable key here.
+// parseActivityID reads a message ID that may arrive as a JSON number or a
+// string. Anything else (null, "", objects) yields "" instead of failing the
+// whole notifications page decode.
+func parseActivityID(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n.String()
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+func ActivityTypeLabel(activityType string) string {
+	switch activityType {
+	case "reply", "replyToReply":
+		return "[REPLY]  "
 	case "mention":
 		return "[@]      "
-	case "like":
+	case "reaction", "reactionInChat":
 		return "[👍]     "
-	case "reply":
-		return "[REPLY]  "
 	case "channelMessage":
 		return "[MSG]    "
 	default:

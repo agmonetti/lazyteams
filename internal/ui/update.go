@@ -995,6 +995,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case navigateToThreadMsg:
+		if msg.requestID != m.navRequestID {
+			return m, nil // superseded by a newer navigation; discard
+		}
+		m.resetSearchState()
+		m.pendingThreadOpenID = msg.rootMsgID
 		for _, ch := range msg.channels {
 			m.channelToTeam[ch.ID] = msg.teamID
 		}
@@ -1020,6 +1025,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loadingMore = false
 		m.forceScrollBottom = true
 		return m, loadMessagesCmd(m.client, msg.teamID, msg.threadID, 200)
+
+	case navigateToChatMsg:
+		if msg.requestID != m.navRequestID {
+			return m, nil // superseded by a newer navigation; discard
+		}
+		m.resetSearchState()
+		m.pendingThreadOpenID = msg.rootMsgID
+		m.chats = msg.chats
+		for i, c := range msg.chats {
+			if c.ID == msg.chatID {
+				m.selectedChat = i
+				break
+			}
+		}
+		m.workspace = WorkspaceDMs
+		m.focusLeft = false
+		m.viewMode = ModeChat
+		m.loadedConvID = msg.chatID
+		m.loading = true
+		m.messagesBackwardLink = ""
+		m.loadingMore = false
+		m.forceScrollBottom = true
+		return m, loadMessagesCmd(m.client, "", msg.chatID, 200)
 
 	case setPresenceMsg:
 		if msg.err != nil {

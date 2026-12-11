@@ -652,6 +652,24 @@ func indexOf(slice []int, val int) int {
 	return -1
 }
 
+// resetSearchState clears an active message search. Called whenever the
+// user switches to a different conversation so a filter left over from the
+// previous one doesn't silently apply to the new one.
+func (m *Model) resetSearchState() {
+	m.searchQuery = ""
+	m.searchMatchCount = 0
+	m.searchCursor = 0
+}
+
+// supersedeNavigation invalidates any in-flight notification jump: a late
+// cache-miss lookup is discarded via navRequestID, and pending channel/thread
+// targets are dropped so a later channelsMsg/messagesMsg can't act on them.
+func (m *Model) supersedeNavigation() {
+	m.navRequestID++
+	m.pendingChannelOpenID = ""
+	m.pendingThreadOpenID = ""
+}
+
 func (m *Model) recalculateViewportHeight() {
 	if !m.ready || m.height == 0 {
 		return

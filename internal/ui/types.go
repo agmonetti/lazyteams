@@ -29,9 +29,19 @@ type selfChatDiscoveredMsg struct {
 }
 
 type navigateToThreadMsg struct {
-	threadID string
-	teamID   string
-	channels []graph.Channel
+	threadID  string
+	teamID    string
+	channels  []graph.Channel
+	rootMsgID string
+	// requestID ties this result back to the navRequestID that was current
+	// when the lookup was dispatched; a mismatch means it's been superseded.
+	requestID int
+}
+type navigateToChatMsg struct {
+	chatID    string
+	chats     []graph.Chat
+	rootMsgID string
+	requestID int
 }
 type markNotifReadMsg struct{ err error }
 

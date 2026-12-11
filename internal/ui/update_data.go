@@ -11,6 +11,25 @@ import (
 )
 
 func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
+	if msg.conversationID != "" && msg.conversationID != m.loadedConvID {
+		// A response for a conversation the user has since navigated away
+		// from (e.g. a background refresh of the previous chat finishing
+		// after a newer one was opened) must not clobber the current state.
+		return m, nil
+	}
+
+	// Capture the currently selected DM message's ID before the list is
+	// replaced below. Messages are newest-first, so a refresh that prepends
+	// a new message shifts every older message's index by one; following
+	// the ID instead of the raw index keeps the selection on the same
+	// message instead of silently landing on whatever is now at that index.
+	prevSelectedID := ""
+	if m.workspace == WorkspaceDMs && m.cursorMode {
+		if validOld := validDMMessages(m.messages); m.messageCursor >= 0 && m.messageCursor < len(validOld) {
+			prevSelectedID = validOld[m.messageCursor].ID
+		}
+	}
+
 	m.messages = msg.messages
 	m.messagesBackwardLink = msg.backwardLink
 	m.loadingMore = false
@@ -19,6 +38,41 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	if m.viewMode == ModeChat {
+		pendingTarget := m.pendingThreadOpenID
+		m.pendingThreadOpenID = ""
+
+		// Chats have no reply-chain threading like channels do, so landing on
+		// the exact message means positioning the cursor on it in the flat
+		// message list instead of opening a thread view.
+		landedOnChatCursor := false
+		if pendingTarget != "" && m.workspace == WorkspaceDMs {
+			validMsgs := validDMMessages(m.messages)
+			for i, candidate := range validMsgs {
+				if candidate.ID == pendingTarget {
+					m.messageCursor = i
+					m.cursorMode = true
+					landedOnChatCursor = true
+					break
+				}
+			}
+		} else if prevSelectedID != "" {
+			validMsgs := validDMMessages(m.messages)
+			found := false
+			for i, candidate := range validMsgs {
+				if candidate.ID == prevSelectedID {
+					m.messageCursor = i
+					found = true
+					break
+				}
+			}
+			if !found && m.messageCursor >= len(validMsgs) {
+				m.messageCursor = len(validMsgs) - 1
+				if m.messageCursor < 0 {
+					m.messageCursor = 0
+				}
+			}
+		}
+
 		var content string
 		msgsToRender := m.messages
 		if m.searchQuery != "" {
@@ -32,15 +86,46 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 		}
 		atBottom := m.viewport.AtBottom()
 		m.viewport.SetContent(content)
-		if atBottom || m.forceScrollBottom {
+		if landedOnChatCursor {
+			cursorLine := 0
+			for i, line := range strings.Split(content, "\n") {
+				if strings.HasPrefix(line, symCursor) {
+					cursorLine = i
+					break
+				}
+			}
+			target := cursorLine - m.viewport.Height/2
+			if target < 0 {
+				target = 0
+			}
+			m.viewport.SetYOffset(target)
+			m.forceScrollBottom = false
+		} else if atBottom || m.forceScrollBottom {
 			m.viewport.GotoBottom()
 			m.forceScrollBottom = false
+		}
+
+		justOpenedThread := false
+		if pendingTarget != "" && m.workspace != WorkspaceDMs {
+			for _, candidate := range m.messages {
+				if candidate.ID == pendingTarget {
+					m.threadParentID = candidate.ID
+					m.threadParentMsg = candidate
+					m.showThread = true
+					m.threadCursor = 0
+					justOpenedThread = true
+					break
+				}
+			}
 		}
 
 		if m.showThread {
 			replies := repliesFor(m.messages, m.threadParentID)
 			threadContent := formatThread(m.threadParentMsg, replies, m.threadViewport.Width, m.userName, m.threadCursor, true)
 			m.threadViewport.SetContent(threadContent)
+			if justOpenedThread {
+				m.threadViewport.GotoTop()
+			}
 		}
 
 		// Mark conversation as read (fire-and-forget)
@@ -175,6 +260,26 @@ func (m Model) handleChannelsMsg(msg channelsMsg) (tea.Model, tea.Cmd) {
 		if strings.EqualFold(ch.DisplayName, "General") {
 			m.teamThreadID = ch.ID
 		}
+	}
+
+	// Finish a notification jump that had to load this team's channels first
+	// (see the "o" key handler): select the target channel by ID and load
+	// its messages, instead of leaving the default-visible channel selected.
+	if m.pendingChannelOpenID != "" {
+		target := m.pendingChannelOpenID
+		m.pendingChannelOpenID = ""
+		for i, c := range m.channels {
+			if c.ID == target {
+				m.selectedChan = i
+				m.loadedConvID = target
+				m.loading = true
+				m.messagesBackwardLink = ""
+				m.loadingMore = false
+				return m, loadMessagesCmd(m.client, msg.teamID, target, 200)
+			}
+		}
+		// Target channel no longer exists; drop the thread-open request too.
+		m.pendingThreadOpenID = ""
 	}
 	return m, nil
 }

@@ -1927,7 +1927,7 @@ func renderNotifList(m Model) string {
 			}
 		}
 
-		label := graph.ActivityTypeLabel(n.Subtype)
+		label := graph.ActivityTypeLabel(n.ActivityType)
 		age := formatAge(n.Timestamp)
 		title := truncate(n.SenderName, 20)
 		preview := truncate(n.Preview, 30)
@@ -1956,7 +1956,7 @@ func renderNotifDetail(m Model) string {
 	}
 
 	n := filtered[m.selectedNotif]
-	label := graph.ActivityTypeLabel(n.Subtype)
+	label := graph.ActivityTypeLabel(n.ActivityType)
 
 	var b strings.Builder
 	b.WriteString(titleStyle.Render(fmt.Sprintf("%s %s", label, sanitizeName(n.SenderName))))
