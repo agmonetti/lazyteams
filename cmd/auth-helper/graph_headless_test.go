@@ -17,14 +17,8 @@ import (
 )
 
 func init() {
-	if os.Getenv("PLAYWRIGHT_DRIVER_PATH") == "" {
-		if cache, err := os.UserCacheDir(); err == nil {
-			driver := filepath.Join(cache, "ms-playwright-go", "1.61.1")
-			if info, err := os.Stat(driver); err == nil && info.IsDir() {
-				_ = os.Setenv("PLAYWRIGHT_DRIVER_PATH", driver)
-			}
-		}
-	}
+	// PLAYWRIGHT_DRIVER_PATH is left unset on purpose: playwright-go already
+	// defaults to the driver matching its own version under the user cache.
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if cache, err := os.UserCacheDir(); err == nil {
 			browsers := filepath.Join(cache, "ms-playwright")

@@ -428,9 +428,7 @@ resolve_playwright_cache_env() {
         export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
     fi
     if [ -z "${PLAYWRIGHT_DRIVER_PATH:-}" ]; then
-        if [ -d "$HOME/.cache/ms-playwright-go/1.61.1" ]; then
-            export PLAYWRIGHT_DRIVER_PATH="$HOME/.cache/ms-playwright-go/1.61.1"
-        elif [ -d "$HOME/.cache/ms-playwright-go" ]; then
+        if [ -d "$HOME/.cache/ms-playwright-go" ]; then
             local drv
             drv="$(find "$HOME/.cache/ms-playwright-go" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
             if [ -n "$drv" ]; then
