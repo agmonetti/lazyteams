@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/agmonetti/lazyteams/internal/graph"
 	"github.com/charmbracelet/bubbles/textarea"
@@ -152,10 +154,12 @@ func TestDMFilesGrowthDoesNotJumpToBottom(t *testing.T) {
 }
 
 func dmMessagesWithAttachments(n int) []graph.Message {
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	msgs := make([]graph.Message, n)
 	for i := range msgs {
 		msgs[i] = graph.Message{
 			ID:          fmt.Sprintf("m-%d", i),
+			CreatedAt:   base.Add(-time.Duration(i) * time.Minute),
 			Attachments: []graph.Attachment{{Name: fmt.Sprintf("a-%02d.pdf", i), URL: fmt.Sprintf("https://example.invalid/a-%d", i)}},
 		}
 	}
@@ -172,4 +176,157 @@ func TestFilesResizeWithoutMessagesKeepsSelectionVisible(t *testing.T) {
 		t.Fatalf("viewport height %d did not shrink; test precondition failed", got.viewport.Height)
 	}
 	assertFileVisible(t, got)
+}
+
+func TestDMFilesPollKeepsSelection(t *testing.T) {
+	m := newFilesScrollModel(t, 0, 10)
+	m.workspace = WorkspaceDMs
+	msgs := dmMessagesWithAttachments(30)
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: msgs})
+	m = updated.(Model)
+	for i := 0; i < 15; i++ {
+		m = pressKey(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	}
+	want := m.files[m.selectedFile].WebUrl
+	offset := m.viewport.YOffset
+
+	// The 3s poll delivers the same messages again.
+	updated, _ = m.handleMessagesMsg(messagesMsg{messages: msgs})
+	got := updated.(Model)
+	if got.files[got.selectedFile].WebUrl != want {
+		t.Fatalf("selection moved to %q, want %q", got.files[got.selectedFile].WebUrl, want)
+	}
+	if got.viewport.YOffset != offset {
+		t.Fatalf("YOffset = %d, want %d (unchanged)", got.viewport.YOffset, offset)
+	}
+
+	// A new message with an attachment arrives: the selection follows the file.
+	newer := append([]graph.Message{{
+		ID:          "m-new",
+		CreatedAt:   msgs[0].CreatedAt.Add(time.Hour),
+		Attachments: []graph.Attachment{{Name: "new.pdf", URL: "https://example.invalid/new"}},
+	}}, msgs...)
+	updated, _ = got.handleMessagesMsg(messagesMsg{messages: newer})
+	got = updated.(Model)
+	if got.files[got.selectedFile].WebUrl != want {
+		t.Fatalf("after new message, selection on %q, want %q", got.files[got.selectedFile].WebUrl, want)
+	}
+	assertFileVisible(t, got)
+}
+
+func newDMFilesModel(t *testing.T, msgs []graph.Message) Model {
+	t.Helper()
+	m := newFilesScrollModel(t, 0, 10)
+	m.workspace = WorkspaceDMs
+	m.loadedConvID = "chat-a"
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: msgs, conversationID: "chat-a"})
+	return updated.(Model)
+}
+
+func TestDMFilesPollKeepsMarksOnSameFiles(t *testing.T) {
+	msgs := dmMessagesWithAttachments(10)
+	m := newDMFilesModel(t, msgs)
+	m.selectedFiles[2] = true
+	m.selectedFiles[5] = true
+	want := map[string]bool{m.files[2].WebUrl: true, m.files[5].WebUrl: true}
+
+	newer := append([]graph.Message{{
+		ID:          "m-new",
+		CreatedAt:   msgs[0].CreatedAt.Add(time.Hour),
+		Attachments: []graph.Attachment{{Name: "new.pdf", URL: "https://example.invalid/new"}},
+	}}, msgs...)
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: newer, conversationID: "chat-a"})
+	got := updated.(Model)
+	gotMarked := map[string]bool{}
+	for i, on := range got.selectedFiles {
+		if on {
+			gotMarked[got.files[i].WebUrl] = true
+		}
+	}
+	if len(gotMarked) != len(want) {
+		t.Fatalf("marked %v, want %v", gotMarked, want)
+	}
+	for u := range want {
+		if !gotMarked[u] {
+			t.Fatalf("marked %v, want %v", gotMarked, want)
+		}
+	}
+
+	// Files that disappear from the list lose their marks.
+	updated, _ = got.handleMessagesMsg(messagesMsg{messages: newer[:2], conversationID: "chat-a"})
+	got = updated.(Model)
+	for i := range got.selectedFiles {
+		if i >= len(got.files) {
+			t.Fatalf("mark on index %d beyond %d files", i, len(got.files))
+		}
+	}
+}
+
+func TestDMFilesSwitchingChatStartsAtTop(t *testing.T) {
+	msgs := dmMessagesWithAttachments(30)
+	m := newDMFilesModel(t, msgs)
+	m.selectedFile = 20
+	ensureSelectedFileVisible(&m)
+	m.selectedFiles[20] = true
+
+	m.loadedConvID = "chat-b" // same attachments shared in another chat
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: msgs, conversationID: "chat-b"})
+	got := updated.(Model)
+	if got.selectedFile != 0 || got.viewport.YOffset != 0 || len(got.selectedFiles) != 0 {
+		t.Fatalf("selectedFile=%d YOffset=%d marks=%v, want a fresh list", got.selectedFile, got.viewport.YOffset, got.selectedFiles)
+	}
+}
+
+func TestDMFilesPollDoesNotOverwritePreview(t *testing.T) {
+	msgs := dmMessagesWithAttachments(5)
+	m := newDMFilesModel(t, msgs)
+	m.previewing = true
+	m.viewport.SetContent("PREVIEW")
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: msgs, conversationID: "chat-a"})
+	got := updated.(Model)
+	if v := got.viewport.View(); !strings.Contains(v, "PREVIEW") {
+		t.Fatalf("poll replaced the open preview: %q", v)
+	}
+}
+
+func TestTeamsFilesIgnoreMessagePoll(t *testing.T) {
+	m := newFilesScrollModel(t, 5, 10)
+	before := m.files[0].Name
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: dmMessagesWithAttachments(3)})
+	got := updated.(Model)
+	if len(got.files) != 5 || got.files[0].Name != before {
+		t.Fatalf("channel drive files were replaced by message attachments: %+v", got.files)
+	}
+}
+
+func TestDMFilesEnteredWithFKeepSelectionOnPoll(t *testing.T) {
+	msgs := dmMessagesWithAttachments(30)
+	m := newFilesScrollModel(t, 0, 10)
+	m.workspace = WorkspaceDMs
+	m.viewMode = ModeChat
+	m.chats = []graph.Chat{{ID: "chat-a", ChatType: "oneOnOne"}}
+	m.selectedChat = 0
+	m.loadedConvID = m.activeConversationID()
+	if m.loadedConvID == "" {
+		t.Fatal("precondition: active conversation ID is empty")
+	}
+	m.messages = msgs
+
+	m = pressKey(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	if m.viewMode != ModeFiles || len(m.files) == 0 {
+		t.Fatalf("'f' did not open DM files (mode=%v, files=%d)", m.viewMode, len(m.files))
+	}
+	for i := 0; i < 15; i++ {
+		m = pressKey(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	}
+	m.selectedFiles[3] = true
+	want := m.files[m.selectedFile].WebUrl
+	offset := m.viewport.YOffset
+
+	updated, _ := m.handleMessagesMsg(messagesMsg{messages: msgs, conversationID: m.loadedConvID})
+	got := updated.(Model)
+	if got.files[got.selectedFile].WebUrl != want || got.viewport.YOffset != offset || !got.selectedFiles[3] {
+		t.Fatalf("first poll after 'f' reset state: file=%q (want %q) YOffset=%d (want %d) marks=%v",
+			got.files[got.selectedFile].WebUrl, want, got.viewport.YOffset, offset, got.selectedFiles)
+	}
 }

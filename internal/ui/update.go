@@ -558,7 +558,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loading = false
 			if m.viewMode == ModeFiles {
 				m.files = teams.AggregateChatAttachments(m.messages)
+				m.dmFilesConvID = m.loadedConvID
 				m.selectedFile = 0
+				m.selectedFiles = make(map[int]bool)
 				m.viewport.SetContent(renderFilesContent(&m) + "\n\n(partial load due to network error)")
 			} else {
 				var partial string

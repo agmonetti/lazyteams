@@ -872,7 +872,9 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						m.viewMode = ModeFiles
 						m.folderStack = nil
 						m.files = teams.AggregateChatAttachments(m.messages)
+						m.dmFilesConvID = m.loadedConvID
 						m.selectedFile = 0
+						m.selectedFiles = make(map[int]bool)
 						m.viewport.SetContent(renderFilesContent(&m))
 						m.viewport.GotoTop()
 					}
