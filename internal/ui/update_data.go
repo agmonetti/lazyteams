@@ -134,7 +134,6 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, markAsReadCmd(m.client, m.loadedConvID, lastMsg))
 		}
 	} else if m.viewMode == ModeFiles {
-		atBottom := m.viewport.AtBottom()
 		curID := ""
 		if m.selectedFile >= 0 && m.selectedFile < len(m.files) {
 			curID = m.files[m.selectedFile].ID
@@ -150,9 +149,7 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.viewport.SetContent(renderFilesContent(&m))
-		if atBottom {
-			m.viewport.GotoBottom()
-		}
+		ensureSelectedFileVisible(&m)
 	}
 	return m, tea.Batch(cmds...)
 }
@@ -334,7 +331,13 @@ func (m Model) handleFilesMsg(msg filesMsg) (tea.Model, tea.Cmd) {
 	m.selectedFiles = make(map[int]bool)
 
 	m.viewport.SetContent(renderFilesContent(&m))
-	m.viewport.GotoTop()
+	if preserving {
+		// Background refresh: keep the scroll position, only nudging it so
+		// the preserved selection stays on screen.
+		ensureSelectedFileVisible(&m)
+	} else {
+		m.viewport.GotoTop()
+	}
 	return m, nil
 }
 
