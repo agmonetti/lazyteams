@@ -12,22 +12,18 @@ import (
 
 func TestGetConsumptionHorizon(t *testing.T) {
 	selfID := "user-self-123"
-	otherID := "user-other-456"
+	msgType := "RichText/Html"
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		if strings.Contains(r.URL.Path, "/consumptionhorizons") {
+		if strings.HasSuffix(r.URL.Path, "/users/ME/conversations/conv-1") {
 			resp := map[string]any{
-				"consumptionHorizons": []map[string]any{
-					{
-						"id":                 "8:orgid:" + selfID,
-						"consumptionHorizon": "2000;2000;2000",
-					},
-					{
-						"id":                 "8:orgid:" + otherID,
-						"consumptionHorizon": "5000;5000;5000",
-					},
+				"properties": map[string]any{"consumptionhorizon": "2000;2000;2000"},
+				"lastMessage": map[string]any{
+					"id":          "5000",
+					"messagetype": msgType,
+					"from":        "https://x/v1/users/ME/contacts/8:orgid:user-other-456",
 				},
 			}
 			_ = json.NewEncoder(w).Encode(resp)
@@ -59,8 +55,14 @@ func TestGetConsumptionHorizon(t *testing.T) {
 	if res.LastReadTs != 2000 {
 		t.Errorf("expected LastReadTs 2000, got %d", res.LastReadTs)
 	}
-	if res.ChatVersion != 5000 {
-		t.Errorf("expected ChatVersion 5000, got %d", res.ChatVersion)
+	if res.LastMessageTs != 5000 || res.LastMessageFromSelf {
+		t.Errorf("expected LastMessageTs 5000 from other, got %d fromSelf=%v", res.LastMessageTs, res.LastMessageFromSelf)
+	}
+
+	// System events (rename, member change) must not count as a new message.
+	msgType = "ThreadActivity/AddMember"
+	if res, err = client.GetConsumptionHorizon("conv-1"); err != nil || res.LastMessageTs != 0 {
+		t.Errorf("ThreadActivity last message: got LastMessageTs %d err %v, want 0", res.LastMessageTs, err)
 	}
 }
 
