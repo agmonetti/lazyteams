@@ -482,7 +482,7 @@ func (c *Client) SendMessage(channelID, content string, mentions []MentionedUser
 		htmlContent, mentionsJSON = BuildMentionContent(content, mentions)
 		properties["mentions"] = mentionsJSON
 	} else {
-		htmlContent = "<p>" + html.EscapeString(content) + "</p>"
+		htmlContent = "<p>" + textToHTML(content) + "</p>"
 	}
 
 	if replyTo != nil {
@@ -548,6 +548,12 @@ func (c *Client) SendMessage(channelID, content string, mentions []MentionedUser
 	return nil
 }
 
+// textToHTML escapes user text and keeps its line breaks, which HTML would
+// otherwise collapse into spaces.
+func textToHTML(text string) string {
+	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
+}
+
 func buildInlineImageHTML(text string, img *AMSImage, dataLen int) string {
 	imgTag := fmt.Sprintf(
 		`<p><img src="%s" itemtype="http://schema.skype.com/AMSImage" itemscope="png" data-loading-state="success" data-inline-image="true" data-file-size="%d" alt="image" id="%s" itemid="%s" href="%s" target-src="%s"></p>`,
@@ -558,7 +564,7 @@ func buildInlineImageHTML(text string, img *AMSImage, dataLen int) string {
 		return imgTag
 	}
 
-	return imgTag + "<p>" + html.EscapeString(text) + "</p>"
+	return imgTag + "<p>" + textToHTML(text) + "</p>"
 }
 
 // SendMessageWithInlineImage sends a message with inline AMS image references.
@@ -647,7 +653,7 @@ func (c *Client) SendReply(channelID, parentMessageID, content string, mentions 
 		channelID, parentMessageID,
 	)
 
-	htmlContent := "<p>" + html.EscapeString(content) + "</p>"
+	htmlContent := "<p>" + textToHTML(content) + "</p>"
 	properties := map[string]string{
 		"importance": "",
 		"subject":    "",
@@ -862,7 +868,7 @@ func (c *Client) EditMessage(channelID, messageID, content string) error {
 	credentials := c.Credentials()
 	url := fmt.Sprintf("https://teams.microsoft.com/api/chatsvc/amer/v1/users/ME/conversations/%s/messages/%s", channelID, messageID)
 	payload := map[string]interface{}{
-		"content":     fmt.Sprintf("<p>%s</p>", html.EscapeString(content)),
+		"content":     fmt.Sprintf("<p>%s</p>", textToHTML(content)),
 		"messagetype": "RichText/Html",
 		"contenttype": "Text",
 	}
@@ -925,7 +931,7 @@ type MentionedUser struct {
 // The text must contain the display names exactly as stored in MentionedUser.DisplayName.
 func BuildMentionContent(text string, mentions []MentionedUser) (content, mentionsJSON string) {
 	// 1. Escape the entire user text first to prevent HTML injection
-	result := html.EscapeString(text)
+	result := textToHTML(text)
 
 	// Replace each @DisplayName occurrence with the Teams readonly span.
 	// We iterate by ItemID order so indices are injected correctly.
