@@ -333,7 +333,8 @@ type Model struct {
 	forceScrollBottom    bool   // true when we should force scroll to bottom on next message load
 
 	// Input for sending messages
-	input textarea.Model
+	shiftEnter bool // the terminal confirmed it reports Shift+Enter
+	input      textarea.Model
 	// inputRows is the number of wrapped rows the composer text takes.
 	inputRows int
 	isTyping  bool
@@ -546,7 +547,7 @@ type Model struct {
 
 func New(client *graph.Client, userName string, debug bool) Model {
 	ta := textarea.New()
-	ta.Placeholder = "Type a message... (Enter to send, Shift+Enter for new line, Esc to cancel, Ctrl+P to paste image)"
+	ta.Placeholder = composerPlaceholder("Ctrl+J")
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 4000
 	ta.SetWidth(50)

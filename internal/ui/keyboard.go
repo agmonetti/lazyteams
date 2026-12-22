@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"reflect"
@@ -11,19 +12,33 @@ import (
 	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/term"
 )
 
-// Terminals send the same byte for Enter and Shift+Enter unless the kitty
-// keyboard protocol is enabled. bubbletea v1 neither enables nor decodes it, so
-// ProgramOptions does both: keyboardOutput turns it on for as long as the alt
-// screen is active and decodeKeyboardMsg translates the resulting sequences
-// back to regular key messages. Terminals without support ignore the request;
-// Alt+Enter and Ctrl+J insert a newline there.
+// Terminals send the same byte for Enter and Shift+Enter unless asked to tell
+// them apart, which bubbletea v1 neither does nor decodes. ProgramOptions covers
+// the ways to do it:
+//
+//   - The kitty keyboard protocol (kitty, Ghostty, foot, Alacritty, ...), enabled
+//     by keyboardOutput for as long as the alt screen is active.
+//   - xterm's modifyOtherKeys, requested only from xterm, mintty and tmux, since
+//     other terminals may misread the request. tmux also needs extended-keys on.
+//   - Konsole's own Shift+Enter sequence, rewritten by keyboardInput.
+//   - The Shift key state on Windows, where there are no escape sequences.
+//
+// decodeKeyboardMsg turns the results back into regular key messages. Elsewhere
+// Shift+Enter is a plain Enter. Ctrl+J inserts a newline everywhere; Alt+Enter
+// does too unless the terminal uses it for itself, as xterm does.
 const (
 	enterAltScreenSeq  = "\x1b[?1049h"
 	exitAltScreenSeq   = "\x1b[?1049l"
 	pushKeyboardSeq    = "\x1b[>1u"
 	popKeyboardSeq     = "\x1b[<u"
+	queryKeyboardSeq   = "\x1b[?u"
+	modifyKeysOnSeq    = "\x1b[>4;1m"
+	modifyKeysOffSeq   = "\x1b[>4;0m"
+	konsoleShiftEnter  = "\x1bOM"
+	legacyAltEnter     = "\x1b\r"
 	unknownCSITypeName = "unknownCSISequenceMsg"
 )
 
@@ -31,12 +46,44 @@ const (
 func ProgramOptions() []tea.ProgramOption {
 	// On Windows bubbletea reads console events rather than escape sequences.
 	if runtime.GOOS == "windows" {
-		return nil
+		return []tea.ProgramOption{tea.WithFilter(decodeKeyboardMsg)}
 	}
-	return []tea.ProgramOption{
-		tea.WithOutput(&keyboardOutput{File: os.Stdout, w: os.Stdout}),
+	options := []tea.ProgramOption{
+		tea.WithOutput(&keyboardOutput{File: os.Stdout, w: os.Stdout, modifyKeys: wantsModifyKeys(os.Getenv)}),
 		tea.WithFilter(decodeKeyboardMsg),
 	}
+	// Leave redirected input to bubbletea, which opens the terminal instead.
+	if term.IsTerminal(os.Stdin.Fd()) {
+		options = append(options, tea.WithInput(&keyboardInput{File: os.Stdin, r: os.Stdin}))
+	}
+	return options
+}
+
+func wantsModifyKeys(env func(string) string) bool {
+	return env("TMUX") != "" || env("XTERM_VERSION") != "" || env("TERM_PROGRAM") == "mintty"
+}
+
+// keyboardInput rewrites Konsole's Shift+Enter, which bubbletea would read as
+// typed text, into Alt+Enter.
+type keyboardInput struct {
+	*os.File
+	r io.Reader
+}
+
+func (i *keyboardInput) Read(p []byte) (int, error) {
+	n, err := i.r.Read(p)
+	if n > 0 && bytes.Contains(p[:n], []byte(konsoleShiftEnter)) {
+		n = copy(p, bytes.ReplaceAll(p[:n], []byte(konsoleShiftEnter), []byte(legacyAltEnter)))
+	}
+	return n, err
+}
+
+// shiftEnterSupportedMsg reports that the terminal confirmed it can tell
+// Shift+Enter apart.
+type shiftEnterSupportedMsg struct{}
+
+func composerPlaceholder(newlineKey string) string {
+	return "Type a message... (Enter to send, " + newlineKey + " for new line, Esc to cancel, Ctrl+P to paste image)"
 }
 
 // keyboardOutput pairs the keyboard protocol with the alt screen. Terminals
@@ -44,16 +91,23 @@ func ProgramOptions() []tea.ProgramOption {
 // entering the alt screen and disabled before leaving it.
 type keyboardOutput struct {
 	*os.File
-	w io.Writer
+	w          io.Writer
+	modifyKeys bool
 }
 
 func (o *keyboardOutput) Write(p []byte) (int, error) {
 	seq := string(p)
 	switch seq {
 	case enterAltScreenSeq:
-		seq += pushKeyboardSeq
+		seq += pushKeyboardSeq + queryKeyboardSeq
+		if o.modifyKeys {
+			seq += modifyKeysOnSeq
+		}
 	case exitAltScreenSeq:
 		seq = popKeyboardSeq + seq
+		if o.modifyKeys {
+			seq = modifyKeysOffSeq + seq
+		}
 	default:
 		return o.w.Write(p)
 	}
@@ -68,17 +122,30 @@ func (o *keyboardOutput) WriteString(s string) (int, error) {
 }
 
 func decodeKeyboardMsg(model tea.Model, msg tea.Msg) tea.Msg {
+	if key, ok := msg.(tea.KeyMsg); ok && key.Type == tea.KeyEnter && !key.Alt && !key.Paste && shiftHeld() {
+		key.Alt = true
+		return newlineOrEnter(model, key)
+	}
 	v := reflect.ValueOf(msg)
 	if !v.IsValid() || v.Kind() != reflect.Slice || v.Type().Name() != unknownCSITypeName ||
 		v.Type().Elem().Kind() != reflect.Uint8 {
 		return msg
 	}
-	key, ok := decodeKeyboardSequence(string(v.Bytes()))
+	seq := string(v.Bytes())
+	if keyboardReplyRe.MatchString(seq) {
+		return shiftEnterSupportedMsg{}
+	}
+	key, ok := decodeKeyboardSequence(seq)
 	if !ok {
 		return msg
 	}
+	return newlineOrEnter(model, key)
+}
+
+// newlineOrEnter keeps a modified Enter only while writing a message, the only
+// place where it means "new line".
+func newlineOrEnter(model tea.Model, key tea.KeyMsg) tea.KeyMsg {
 	if m, isModel := model.(Model); isModel && key.String() == "alt+enter" && !m.composing() {
-		// A modified Enter only means "new line" while writing a message.
 		key.Alt = false
 	}
 	return key
@@ -96,6 +163,12 @@ func isNewlineKey(msg tea.KeyMsg) bool {
 }
 
 var keyboardSeqRe = regexp.MustCompile(`^\x1b\[(\d+)(?::[\d:]*)?(?:;(\d*)(?::\d*)?)?(?:;[\d:]*)?([u~ABCDFH])$`)
+
+var (
+	keyboardReplyRe = regexp.MustCompile(`^\x1b\[\?[1-9]\d*u$`)
+	// modifyOtherKeys sends CSI 27 ; modifiers ; code ~
+	modifyKeysRe = regexp.MustCompile(`^\x1b\[27;(\d+);(\d+)~$`)
+)
 
 const (
 	modShift = 1 << iota
@@ -134,6 +207,7 @@ const (
 )
 
 func decodeKeyboardSequence(seq string) (tea.KeyMsg, bool) {
+	seq = modifyKeysRe.ReplaceAllString(seq, "\x1b[$2;${1}u")
 	match := keyboardSeqRe.FindStringSubmatch(seq)
 	if match == nil {
 		return tea.KeyMsg{}, false

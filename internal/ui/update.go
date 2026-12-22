@@ -623,6 +623,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.threadViewport.SetContent(fmt.Sprintf("Error sending reply: %v.%s\nDraft restored; press Enter to retry manually.", msg.err, warning))
 		return m, nil
 
+	case shiftEnterSupportedMsg:
+		m.shiftEnter = true
+		m.input.Placeholder = composerPlaceholder("Shift+Enter")
+		return m, nil
+
 	case editMessageMsg:
 		m.showEditPopup = false
 		m.editInput.Reset()

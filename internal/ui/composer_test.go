@@ -131,6 +131,7 @@ func TestDecodeKeyboardSequence(t *testing.T) {
 	tests := map[string]string{
 		"\x1b[13;2u":      "alt+enter",
 		"\x1b[13;130u":    "alt+enter", // with num lock
+		"\x1b[27;2;13~":   "alt+enter", // modifyOtherKeys
 		"\x1b[13;5u":      "enter",
 		"\x1b[27u":        "esc",
 		"\x1b[27;129u":    "esc",
@@ -190,7 +191,7 @@ func TestKeyboardFilterThroughBubbletea(t *testing.T) {
 	if got := strings.Join(keys, ","); got != "a,alt+enter,enter,esc,ctrl+c" {
 		t.Errorf("keys = %s", got)
 	}
-	if s := out.String(); !strings.Contains(s, enterAltScreenSeq+pushKeyboardSeq) || !strings.Contains(s, popKeyboardSeq+exitAltScreenSeq) {
+	if s := out.String(); !strings.Contains(s, enterAltScreenSeq+pushKeyboardSeq+queryKeyboardSeq) || !strings.Contains(s, popKeyboardSeq+exitAltScreenSeq) {
 		t.Errorf("keyboard protocol is not paired with the alt screen: %q", s)
 	}
 }

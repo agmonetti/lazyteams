@@ -62,7 +62,7 @@ var HelpData = []HelpCategory{
 			{Key: "e / E", Description: "React / Edit"},
 			{Key: "Del", Description: "Delete message"},
 			{Key: "i/r", Description: "Type message"},
-			{Key: "Shift+Enter", Description: "New line (or Alt+Enter / Ctrl+J)"},
+			{Key: "Ctrl+J", Description: "New line (or Shift+Enter, if supported)"},
 			{Key: "Ctrl+P", Description: "Paste clipboard image"},
 			{Key: "/", Description: "Search chat"},
 			{Key: "Esc", Description: "Clear search / exit"},
