@@ -133,6 +133,14 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 			lastMsg := m.messages[0] // messages are newest-first
 			cmds = append(cmds, markAsReadCmd(m.client, m.loadedConvID, lastMsg))
 		}
+		// Viewing a chat also clears its activity items, as in Teams. Channels
+		// are left out: their replies only show in the thread pane.
+		for i := range m.notifications {
+			if n := &m.notifications[i]; m.workspace == WorkspaceDMs && !n.IsRead && n.SourceThread == m.loadedConvID {
+				n.IsRead = true
+				cmds = append(cmds, markNotifReadCmd(m.client, n.ID))
+			}
+		}
 	} else if m.viewMode == ModeFiles && m.workspace == WorkspaceDMs {
 		// Carry the cursor and the multi-download marks over by file key, so a
 		// poll that adds or drops attachments keeps them on the same files.

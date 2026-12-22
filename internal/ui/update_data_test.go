@@ -174,3 +174,42 @@ func TestHandleMessagesMsgPreservesDMSelectionByIDAcrossRefresh(t *testing.T) {
 		t.Fatalf("selected message after refresh = %q, want %q (selection must follow the message ID, not the raw index)", validMsgs[got.messageCursor].ID, "m2")
 	}
 }
+
+func TestHandleMessagesMsgMarksConversationNotificationsRead(t *testing.T) {
+	m := Model{
+		workspace:    WorkspaceDMs,
+		viewMode:     ModeChat,
+		viewport:     viewport.New(80, 20),
+		loadedConvID: "chat-1",
+		notifications: []graph.NotificationItem{
+			{ID: "n1", SourceThread: "chat-1"},
+			{ID: "n2", SourceThread: "chat-2"},
+		},
+	}
+
+	updated, _ := m.handleMessagesMsg(messagesMsg{conversationID: "chat-1", messages: []graph.Message{{ID: "m1"}}})
+	got := updated.(Model)
+
+	if !got.notifications[0].IsRead {
+		t.Fatal("notification for the opened chat was not marked read")
+	}
+	if got.notifications[1].IsRead {
+		t.Fatal("notification for a different chat was marked read")
+	}
+}
+
+func TestHandleMessagesMsgKeepsNotificationsOutsideDMs(t *testing.T) {
+	for _, ws := range []Workspace{WorkspaceActivity, WorkspaceTeams} {
+		m := Model{
+			workspace:     ws,
+			viewMode:      ModeChat,
+			viewport:      viewport.New(80, 20),
+			loadedConvID:  "conv-1",
+			notifications: []graph.NotificationItem{{ID: "n1", SourceThread: "conv-1"}},
+		}
+		updated, _ := m.handleMessagesMsg(messagesMsg{conversationID: "conv-1", messages: []graph.Message{{ID: "m1"}}})
+		if updated.(Model).notifications[0].IsRead {
+			t.Fatalf("workspace %v: notification marked read outside the DM view", ws)
+		}
+	}
+}
