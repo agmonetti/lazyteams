@@ -88,6 +88,12 @@ type clipboardImageLoadedMsg struct {
 	ContentType string
 }
 
+type editImageMsg struct {
+	messageID string
+	data      []byte
+	err       error
+}
+
 type clipboardImageErrMsg struct {
 	err error
 }
@@ -313,8 +319,15 @@ type Model struct {
 	// Edit message
 	showEditPopup    bool
 	editInput        textarea.Model
+	editRows         int // wrapped rows the edited text takes
 	editMessageID    string
 	editOriginalBody string
+	editBody         graph.EditableMessage // the message as it was, with the parts kept as is
+	editNewImage     *PendingImage         // clipboard image to add; nil Data while it loads
+	editErr          string
+	editSaving       bool
+	editBlocked      bool // the message cannot be edited as text; only show why
+	shiftEnter       bool // the terminal confirmed it reports Shift+Enter
 
 	// Delete message
 	showDeleteMsgPopup bool
@@ -546,7 +559,7 @@ type Model struct {
 
 func New(client *graph.Client, userName string, debug bool) Model {
 	ta := textarea.New()
-	ta.Placeholder = "Type a message... (Enter to send, Shift+Enter for new line, Esc to cancel, Ctrl+P to paste image)"
+	ta.Placeholder = composerPlaceholder("Ctrl+J")
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 4000
 	ta.SetWidth(50)
@@ -595,7 +608,7 @@ func New(client *graph.Client, userName string, debug bool) Model {
 	editInput.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	editInput.CharLimit = 4000
 	editInput.SetWidth(60)
-	editInput.SetHeight(5)
+	editInput.SetHeight(1)
 
 	prefs := loadPrefs()
 

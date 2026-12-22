@@ -1331,12 +1331,21 @@ func loadMoreMessagesCmd(client *graph.Client, backwardLink string) tea.Cmd {
 	}
 }
 
-func editMessageCmd(client *graph.Client, channelID, messageID, content string) tea.Cmd {
+// editMessageCmd saves an edit, uploading newImage first when there is one.
+func editMessageCmd(client *graph.Client, channelID, messageID string, edit graph.EditableMessage, newImage *PendingImage) tea.Cmd {
 	return func() tea.Msg {
 		if err := requireCapability(client, CapabilityWeb); err != nil {
 			return editMessageMsg{err}
 		}
-		err := client.EditMessage(channelID, messageID, content)
+		if newImage != nil {
+			img, err := client.UploadInlineImage(context.Background(), channelID, newImage.Data, newImage.ContentType)
+			if err != nil {
+				return editMessageMsg{fmt.Errorf("AMS upload error: %w", err)}
+			}
+			tag := graph.InlineImageTag(img, len(newImage.Data))
+			edit.Images = append(append([]string(nil), edit.Images...), tag)
+		}
+		err := client.EditMessage(channelID, messageID, edit)
 		return editMessageMsg{err}
 	}
 }
@@ -1596,6 +1605,17 @@ func sendPendingMessageCmd(
 		}
 
 		return messageSentMsg{}
+	}
+}
+
+// readEditImageCmd reads the clipboard image to add to the message being edited.
+func readEditImageCmd(messageID string) tea.Cmd {
+	return func() tea.Msg {
+		data, err := getClipboardImage()
+		if err == nil && len(data) == 0 {
+			err = fmt.Errorf("no image in the clipboard")
+		}
+		return editImageMsg{messageID: messageID, data: data, err: err}
 	}
 }
 

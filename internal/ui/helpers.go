@@ -703,6 +703,9 @@ func (m *Model) recalculateViewportHeight() {
 	rightInnerHeight := panelOuterHeight - 2
 
 	inputHeight := m.syncInputHeight()
+	if m.showEditPopup {
+		m.syncEditHeight()
+	}
 
 	popupHeight := 0
 	if m.showMentionPopup && len(m.mentionSuggestions) > 0 {

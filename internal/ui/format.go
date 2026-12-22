@@ -16,32 +16,6 @@ import (
 
 var trailingSpaceWithAnsi = regexp.MustCompile(`(\x1b\[[0-9;]*m|[ \t\r])+$`)
 
-var (
-	paragraphBreak = regexp.MustCompile(`(?i)</p>\s*<p>`)
-	lineBreak      = regexp.MustCompile(`(?i)<br\s*/?>`)
-)
-
-func cleanHTMLForEdit(content string) string {
-	content = paragraphBreak.ReplaceAllString(content, "\n")
-	content = strings.ReplaceAll(content, "<p>", "")
-	content = strings.ReplaceAll(content, "</p>", "")
-	content = lineBreak.ReplaceAllString(content, "\n")
-	content = strings.ReplaceAll(content, "&nbsp;", " ")
-	content = strings.ReplaceAll(content, "&amp;", "&")
-	content = strings.ReplaceAll(content, "&lt;", "<")
-	content = strings.ReplaceAll(content, "&gt;", ">")
-
-	content = graph.MentionSpan.ReplaceAllStringFunc(content, func(match string) string {
-		sub := graph.MentionSpan.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return match
-		}
-		return "@" + strings.TrimPrefix(sub[1], "@")
-	})
-
-	return strings.TrimSpace(content)
-}
-
 var mentionToken = regexp.MustCompile(`\x1E(.*?)\x1F`)
 var searchToken = regexp.MustCompile(`\x11(.*?)\x12`)
 var ansiToken = regexp.MustCompile(`\x1b\[[0-9;]*m`)

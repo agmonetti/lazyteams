@@ -3,6 +3,7 @@ package ui
 import (
 	"strings"
 
+	"github.com/agmonetti/lazyteams/internal/graph"
 	"github.com/charmbracelet/bubbles/textarea"
 )
 
@@ -18,15 +19,47 @@ func (m *Model) syncInputHeight() int {
 	}
 	maxRows := max(1, (panelOuterHeight-2)/3)
 
-	rows := wrappedRows(m.input.Value(), m.input.Width())
-	height := min(rows, maxRows)
-	if rows == m.inputRows && height == m.input.Height() {
-		return height
-	}
-	m.inputRows = rows
-	m.input.SetHeight(height)
-	m.resetInputScroll()
+	fitTextarea(&m.input, &m.inputRows, maxRows)
 	return m.input.Height()
+}
+
+// syncEditHeight fits the edit popup to its text, leaving room for the popup's
+// own title, hints and borders.
+func (m *Model) syncEditHeight() {
+	if m.height > 0 {
+		fitTextarea(&m.editInput, &m.editRows, max(1, m.height-22))
+	}
+}
+
+// openEditPopup starts editing a message.
+func (m *Model) openEditPopup(msg graph.Message) {
+	m.editMessageID = msg.ID
+	m.editOriginalBody = msg.RawBody
+	m.editNewImage, m.editErr, m.editSaving = nil, "", false
+	body, err := graph.ParseEditable(msg.RawBody)
+	m.editBody = body
+	m.editBlocked = err != nil
+	if err != nil {
+		m.editErr = err.Error()
+	}
+	m.editInput.SetValue(body.Text)
+	m.editInput.Focus()
+	m.editRows = 0
+	m.syncEditHeight()
+	m.showEditPopup = true
+}
+
+// fitTextarea sets the height of ta to its wrapped text, up to maxRows. rows
+// keeps the last row count so scrolling is only reset when the text reflows.
+func fitTextarea(ta *textarea.Model, rows *int, maxRows int) {
+	n := wrappedRows(ta.Value(), ta.Width())
+	height := min(n, maxRows)
+	if n == *rows && height == ta.Height() {
+		return
+	}
+	*rows = n
+	ta.SetHeight(height)
+	resetTextareaScroll(ta)
 }
 
 // wrappedRows counts the rows text takes in a textarea of the given width. It
@@ -45,29 +78,29 @@ func wrappedRows(text string, width int) int {
 	return max(1, rows)
 }
 
-// resetInputScroll shows as much text as fits above the cursor. The textarea
+// resetTextareaScroll shows as much text as fits above the cursor. The textarea
 // scrolls while it still has its previous height and never scrolls back on its
 // own, which would leave the first rows hidden after it grows. The offset is
 // private, so walk the cursor to the top and back.
-func (m *Model) resetInputScroll() {
-	if !m.input.Focused() {
+func resetTextareaScroll(ta *textarea.Model) {
+	if !ta.Focused() {
 		return
 	}
-	row, info := m.input.Line(), m.input.LineInfo()
+	row, info := ta.Line(), ta.LineInfo()
 	col := info.StartColumn + info.ColumnOffset
 
-	m.input.CursorStart()
+	ta.CursorStart()
 	for i := 0; i < row; i++ {
-		m.input.CursorUp()
-		m.input.CursorStart()
+		ta.CursorUp()
+		ta.CursorStart()
 	}
-	m.input, _ = m.input.Update(nil)
+	*ta, _ = ta.Update(nil)
 
 	for i := 0; i < row; i++ {
-		m.input.CursorEnd()
-		m.input.CursorDown()
+		ta.CursorEnd()
+		ta.CursorDown()
 	}
-	m.input.SetCursor(col)
-	_ = m.input.View() // refreshes the content that bounds scrolling
-	m.input, _ = m.input.Update(nil)
+	ta.SetCursor(col)
+	_ = ta.View() // refreshes the content that bounds scrolling
+	*ta, _ = ta.Update(nil)
 }

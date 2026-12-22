@@ -107,6 +107,40 @@ func renderPendingImages(pending []PendingImage) string {
 		Render(fmt.Sprintf("[%d image(s) ready(s)]", len(pending)))
 }
 
+// renderEditStatus describes the images of the message being edited, and any
+// error or save in progress.
+func renderEditStatus(m *Model) string {
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
+	var lines []string
+	if n := len(m.editBody.Images); n > 0 {
+		lines = append(lines, accent.Render(fmt.Sprintf("[%d image%s attached]", n, pluralS(n))))
+	}
+	if m.editBody.Quote != "" {
+		lines = append(lines, accent.Render("[Quoted reply kept]"))
+	}
+	if m.editNewImage != nil {
+		text := "[New image ready]"
+		if len(m.editNewImage.Data) == 0 {
+			text = "[Loading image...]"
+		}
+		lines = append(lines, accent.Render(text))
+	}
+	if m.editBody.Formatted {
+		lines = append(lines, metaStyle.Render(graph.EditMarkupHelp))
+	}
+	if len(m.editBody.Lost) > 0 {
+		lines = append(lines, lipgloss.NewStyle().Width(60).Foreground(lipgloss.Color("220")).
+			Render("Saving will remove: "+strings.Join(m.editBody.Lost, ", ")))
+	}
+	if m.editSaving {
+		lines = append(lines, metaStyle.Render("Saving..."))
+	}
+	if m.editErr != "" {
+		lines = append(lines, lipgloss.NewStyle().Width(60).Foreground(lipgloss.Color("204")).Render(stripControlBytes(m.editErr)))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (m Model) View() string {
 	if m.err != nil {
 		return fmt.Sprintf("\n[!] Error: %v\n\nPress 'q' to quit.\n", m.err)
@@ -844,8 +878,21 @@ func (m Model) View() string {
 	} else if m.showEditPopup {
 		var content string
 		content += titleStyle.Render("Edit Message") + "\n\n"
-		content += m.editInput.View() + "\n\n"
-		content += helpStyle.Render("[Enter] Save   [Esc] Cancel")
+		if !m.editBlocked {
+			content += m.editInput.View() + "\n\n"
+		}
+		if status := renderEditStatus(&m); status != "" {
+			content += status + "\n\n"
+		}
+		newlineKey := "Ctrl+J"
+		if m.shiftEnter {
+			newlineKey = "Shift+Enter"
+		}
+		if m.editBlocked {
+			content += helpStyle.Render("[Esc] Close")
+		} else {
+			content += helpStyle.Render("[Enter] Save   [" + newlineKey + "] New line\n[Ctrl+P] Paste image   [Esc] Cancel")
+		}
 		popup := popupStyle.Render(content)
 		if m.mobileMode {
 			mobilePopupRendered = true

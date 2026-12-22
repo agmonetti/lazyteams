@@ -131,6 +131,7 @@ func TestDecodeKeyboardSequence(t *testing.T) {
 	tests := map[string]string{
 		"\x1b[13;2u":      "alt+enter",
 		"\x1b[13;130u":    "alt+enter", // with num lock
+		"\x1b[27;2;13~":   "alt+enter", // modifyOtherKeys
 		"\x1b[13;5u":      "enter",
 		"\x1b[27u":        "esc",
 		"\x1b[27;129u":    "esc",
@@ -190,7 +191,7 @@ func TestKeyboardFilterThroughBubbletea(t *testing.T) {
 	if got := strings.Join(keys, ","); got != "a,alt+enter,enter,esc,ctrl+c" {
 		t.Errorf("keys = %s", got)
 	}
-	if s := out.String(); !strings.Contains(s, enterAltScreenSeq+pushKeyboardSeq) || !strings.Contains(s, popKeyboardSeq+exitAltScreenSeq) {
+	if s := out.String(); !strings.Contains(s, enterAltScreenSeq+pushKeyboardSeq+queryKeyboardSeq) || !strings.Contains(s, popKeyboardSeq+exitAltScreenSeq) {
 		t.Errorf("keyboard protocol is not paired with the alt screen: %q", s)
 	}
 }
@@ -206,5 +207,94 @@ func TestShiftEnterOutsideComposerIsEnter(t *testing.T) {
 		if !ok || got.String() != want {
 			t.Errorf("typing=%v: got %v, want %s", typing, got, want)
 		}
+	}
+}
+
+func TestEditPopupShowsWholeMessage(t *testing.T) {
+	m := composerModel(t)
+	m.isTyping = false
+	// Teams stores raw newlines around the breaks it receives.
+	m.openEditPopup(graph.Message{ID: "1", RawBody: "<p>Hola, prueba desde un canal.<br>\n\nPrimer salto de linea.<br>\n\nSegundo.<br>\n\nImagen pegada.</p>"})
+
+	want := "Hola, prueba desde un canal.\nPrimer salto de linea.\nSegundo.\nImagen pegada."
+	if got := m.editInput.Value(); got != want {
+		t.Fatalf("value = %q, want %q", got, want)
+	}
+	check := func(rows int) {
+		t.Helper()
+		view := ansiToken.ReplaceAllString(m.View(), "")
+		if m.editInput.Height() != rows {
+			t.Errorf("height = %d, want %d", m.editInput.Height(), rows)
+		}
+		for _, line := range strings.Split(want, "\n") {
+			if !strings.Contains(view, line) {
+				t.Errorf("popup hides %q:\n%s", line, view)
+			}
+		}
+	}
+	check(4)
+	m = press(m, tea.KeyMsg{Type: tea.KeyEnter, Alt: true})
+	m = typeText(m, "Extra")
+	want += "\nExtra"
+	if got := m.editInput.Value(); got != want {
+		t.Fatalf("value = %q, want %q", got, want)
+	}
+	check(5)
+}
+
+func TestEditPopupPastesImage(t *testing.T) {
+	m := composerModel(t)
+	m.isTyping = false
+	kept := `<img src="https://us-api.asm.skype.com/v1/objects/old/views/imgo" itemtype="http://schema.skype.com/AMSImage">`
+	m.openEditPopup(graph.Message{ID: "1", RawBody: "<p>" + kept + `</p><p>hola <img itemtype="http://schema.skype.com/Emoji" alt="🙂"></p>`})
+	if m.editInput.Value() != "hola 🙂" || len(m.editBody.Images) != 1 || !strings.Contains(m.editBody.Images[0], "/objects/old/") || m.editBody.ImagesLast {
+		t.Fatalf("value %q, images %q, last %v", m.editInput.Value(), m.editBody.Images, m.editBody.ImagesLast)
+	}
+
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m = next.(Model)
+	if cmd == nil || !strings.Contains(m.View(), "Loading image") {
+		t.Fatal("Ctrl+P did not start reading the clipboard")
+	}
+	if m = press(m, tea.KeyMsg{Type: tea.KeyEnter}); m.editSaving {
+		t.Fatal("saved before the image was loaded")
+	}
+	next, _ = m.Update(editImageMsg{messageID: "other", data: []byte("x")})
+	if m = next.(Model); len(m.editNewImage.Data) != 0 {
+		t.Fatal("accepted an image requested for another message")
+	}
+	next, _ = m.Update(editImageMsg{messageID: "1", data: []byte("png")})
+	m = next.(Model)
+	if view := m.View(); !strings.Contains(view, "New image ready") || !strings.Contains(view, "1 image attached") {
+		t.Fatalf("popup does not show its images:\n%s", view)
+	}
+
+	m = press(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.editSaving {
+		t.Fatal("Enter did not save")
+	}
+	next, _ = m.Update(editMessageMsg{io.ErrUnexpectedEOF})
+	m = next.(Model)
+	if !m.showEditPopup || m.editSaving || m.editInput.Value() != "hola 🙂" || m.editNewImage == nil {
+		t.Fatal("a failed save lost the edit")
+	}
+	next, _ = m.Update(editMessageMsg{})
+	if m = next.(Model); m.showEditPopup || m.editNewImage != nil {
+		t.Fatal("popup stayed open after saving")
+	}
+}
+
+func TestEditPopupRefusesWhatItCannotKeep(t *testing.T) {
+	m := composerModel(t)
+	m.isTyping = false
+	m.openEditPopup(graph.Message{ID: "1", RawBody: "<table><tr><td>x</td></tr></table>"})
+	if view := m.View(); !strings.Contains(view, "only be edited in Teams") {
+		t.Fatalf("no explanation:\n%s", view)
+	}
+	if m = press(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}}, tea.KeyMsg{Type: tea.KeyEnter}); m.editSaving {
+		t.Fatal("saved a message that cannot be edited")
+	}
+	if m = press(m, tea.KeyMsg{Type: tea.KeyEsc}); m.showEditPopup {
+		t.Fatal("Esc did not close the popup")
 	}
 }
