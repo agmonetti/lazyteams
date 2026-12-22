@@ -146,9 +146,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					msgsToRender = m.filterMessages(m.messages, m.searchQuery)
 				}
 				if m.workspace == WorkspaceDMs {
-					content = formatMessagesDM(msgsToRender, rightInnerWidth, m.userName, m.selfID, m.messageCursor, m.cursorMode, m.activeSearchCursor())
+					content = formatMessagesDM(msgsToRender, m.viewport.Width, m.userName, m.selfID, m.messageCursor, m.cursorMode, m.activeSearchCursor())
 				} else {
-					content = formatMessagesWithCursor(msgsToRender, rightInnerWidth, m.messageCursor, m.cursorMode, m.activeSearchCursor())
+					content = formatMessagesWithCursor(msgsToRender, m.viewport.Width, m.messageCursor, m.cursorMode, m.activeSearchCursor())
 				}
 				m.viewport.SetContent(content)
 			} else if m.viewMode == ModeFiles {
