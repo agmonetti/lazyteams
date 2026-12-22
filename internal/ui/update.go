@@ -94,7 +94,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			panelOuterHeight = 2
 		}
 		leftInnerHeight := panelOuterHeight - 2
-		rightInnerHeight := panelOuterHeight - 2
 
 		var mobileInnerWidth int
 		if m.mobileMode {
@@ -107,9 +106,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.input.SetWidth(rightInnerWidth - 2)
 		}
-
-		// Max height for textarea to prevent it from covering the whole screen
-		m.input.MaxHeight = rightInnerHeight / 3
 
 		if !m.ready {
 			if m.mobileMode {
