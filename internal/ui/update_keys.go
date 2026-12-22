@@ -344,6 +344,9 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.leftVp.Height = leftInnerHeight
 		m.input.MaxHeight = leftInnerHeight / 3
 		m.recalculateViewportHeight()
+		if m.viewMode == ModeFiles && !m.previewing {
+			ensureSelectedFileVisible(&m)
+		}
 
 	case "tab":
 		if m.cursorMode {
@@ -450,6 +453,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.downloadStatus = ""
 			m.recalculateViewportHeight()
 			m.viewport.SetContent(renderFilesContent(&m))
+			ensureSelectedFileVisible(&m)
 			return m, nil
 		}
 		if m.searchQuery != "" {
@@ -482,6 +486,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.viewMode == ModeFiles {
 				m.selectedFile = 0
 				m.viewport.SetContent(renderFilesContent(&m))
+				ensureSelectedFileVisible(&m)
 			} else {
 				m.viewport.GotoTop()
 			}
@@ -494,6 +499,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.selectedFile = len(m.files) - 1
 				}
 				m.viewport.SetContent(renderFilesContent(&m))
+				ensureSelectedFileVisible(&m)
 			} else {
 				m.viewport.GotoBottom()
 			}
@@ -585,6 +591,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if m.selectedFile > 0 {
 					m.selectedFile--
 					m.viewport.SetContent(renderFilesContent(&m))
+					ensureSelectedFileVisible(&m)
 				}
 			} else if m.viewMode == ModeInfo {
 				if m.channelMemberCursor > 0 {
@@ -730,6 +737,7 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if m.selectedFile < len(m.files)-1 {
 					m.selectedFile++
 					m.viewport.SetContent(renderFilesContent(&m))
+					ensureSelectedFileVisible(&m)
 				}
 			} else if m.viewMode == ModeInfo {
 				if m.channelMemberCursor < len(m.channelMembers)-1 {
@@ -864,7 +872,9 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						m.viewMode = ModeFiles
 						m.folderStack = nil
 						m.files = teams.AggregateChatAttachments(m.messages)
+						m.dmFilesConvID = m.loadedConvID
 						m.selectedFile = 0
+						m.selectedFiles = make(map[int]bool)
 						m.viewport.SetContent(renderFilesContent(&m))
 						m.viewport.GotoTop()
 					}

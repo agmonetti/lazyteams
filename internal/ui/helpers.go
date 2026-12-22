@@ -242,6 +242,25 @@ func previewFileCmd(client *graph.Client, item graph.DriveItem, driveID, teamID 
 	}
 }
 
+// ensureSelectedFileVisible scrolls the viewport so the selected file's line
+// stays on screen. renderFilesContent emits exactly one line per file, so the
+// file index is also its line number in the viewport content.
+func ensureSelectedFileVisible(m *Model) {
+	if m.viewport.Height <= 0 || m.selectedFile < 0 {
+		return
+	}
+	// SetContent only clamps YOffset to the last line, not to the last full
+	// page; re-setting it makes the viewport clamp to [0, maxYOffset] when the
+	// list shrank.
+	m.viewport.SetYOffset(m.viewport.YOffset)
+	line := m.selectedFile
+	if line < m.viewport.YOffset {
+		m.viewport.SetYOffset(line)
+	} else if line >= m.viewport.YOffset+m.viewport.Height {
+		m.viewport.SetYOffset(line - m.viewport.Height + 1)
+	}
+}
+
 func renderFilesContent(m *Model) string {
 	if len(m.files) == 0 {
 		return "  This folder is empty."
