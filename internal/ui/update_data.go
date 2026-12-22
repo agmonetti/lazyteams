@@ -133,25 +133,50 @@ func (m Model) handleMessagesMsg(msg messagesMsg) (tea.Model, tea.Cmd) {
 			lastMsg := m.messages[0] // messages are newest-first
 			cmds = append(cmds, markAsReadCmd(m.client, m.loadedConvID, lastMsg))
 		}
-	} else if m.viewMode == ModeFiles {
-		atBottom := m.viewport.AtBottom()
-		curID := ""
-		if m.selectedFile >= 0 && m.selectedFile < len(m.files) {
-			curID = m.files[m.selectedFile].ID
+		// Viewing a chat also clears its activity items, as in Teams. Channels
+		// are left out: their replies only show in the thread pane.
+		for i := range m.notifications {
+			if n := &m.notifications[i]; m.workspace == WorkspaceDMs && !n.IsRead && n.SourceThread == m.loadedConvID {
+				n.IsRead = true
+				cmds = append(cmds, markNotifReadCmd(m.client, n.ID))
+			}
 		}
-		m.files = teams.AggregateChatAttachments(m.messages)
-		m.selectedFile = 0
-		if curID != "" {
-			for i, f := range m.files {
-				if f.ID == curID {
-					m.selectedFile = i
-					break
+	} else if m.viewMode == ModeFiles && m.workspace == WorkspaceDMs {
+		// Carry the cursor and the multi-download marks over by file key, so a
+		// poll that adds or drops attachments keeps them on the same files.
+		sameConv := m.dmFilesConvID == m.loadedConvID
+		curKey := ""
+		marked := make(map[string]bool)
+		if sameConv {
+			if m.selectedFile >= 0 && m.selectedFile < len(m.files) {
+				curKey = dmFileKey(m.files[m.selectedFile])
+			}
+			for i, on := range m.selectedFiles {
+				if on && i >= 0 && i < len(m.files) {
+					marked[dmFileKey(m.files[i])] = true
 				}
 			}
 		}
-		m.viewport.SetContent(renderFilesContent(&m))
-		if atBottom {
-			m.viewport.GotoBottom()
+		m.files = teams.AggregateChatAttachments(m.messages)
+		m.dmFilesConvID = m.loadedConvID
+		m.selectedFile = 0
+		m.selectedFiles = make(map[int]bool)
+		for i, f := range m.files {
+			key := dmFileKey(f)
+			if curKey != "" && key == curKey {
+				m.selectedFile = i
+			}
+			if marked[key] {
+				m.selectedFiles[i] = true
+			}
+		}
+		if !m.previewing {
+			m.viewport.SetContent(renderFilesContent(&m))
+			if sameConv {
+				ensureSelectedFileVisible(&m)
+			} else {
+				m.viewport.GotoTop()
+			}
 		}
 	}
 	return m, tea.Batch(cmds...)
@@ -284,6 +309,16 @@ func (m Model) handleChannelsMsg(msg channelsMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// dmFileKey identifies a DM attachment across message polls. Attachments
+// aggregated from messages carry no drive ID, so fall back to their URL,
+// which AggregateChatAttachments already deduplicates on.
+func dmFileKey(f graph.DriveItem) string {
+	if f.ID != "" {
+		return f.ID
+	}
+	return f.WebUrl
+}
+
 func (m Model) handleFilesMsg(msg filesMsg) (tea.Model, tea.Cmd) {
 	// Keep the current selection when this is a background auto-refresh
 	var prevID, prevRemoteID string
@@ -334,7 +369,13 @@ func (m Model) handleFilesMsg(msg filesMsg) (tea.Model, tea.Cmd) {
 	m.selectedFiles = make(map[int]bool)
 
 	m.viewport.SetContent(renderFilesContent(&m))
-	m.viewport.GotoTop()
+	if preserving {
+		// Background refresh: keep the scroll position, only nudging it so
+		// the preserved selection stays on screen.
+		ensureSelectedFileVisible(&m)
+	} else {
+		m.viewport.GotoTop()
+	}
 	return m, nil
 }
 

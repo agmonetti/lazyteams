@@ -113,13 +113,18 @@ func (c *Client) GetChats() ([]Chat, error) {
 }
 
 type ConsumptionHorizonResult struct {
-	LastReadTs  int64
-	ChatVersion int64
+	LastReadTs          int64 // my read horizon (ms)
+	LastMessageTs       int64 // arrival time of the newest message (ms), 0 if none
+	LastMessageFromSelf bool
 }
 
+// GetConsumptionHorizon reads my read horizon and the newest message from the
+// per-user conversation. This is the store MarkConversationAsRead writes to.
+// The thread-level /threads/{id}/consumptionhorizons (read receipts) does not
+// reflect those writes, so reading it made opened chats show unread again.
 func (c *Client) GetConsumptionHorizon(convID string) (ConsumptionHorizonResult, error) {
 	credentials := c.Credentials()
-	url := fmt.Sprintf("https://teams.microsoft.com/api/chatsvc/amer/v1/threads/%s/consumptionhorizons", convID)
+	url := fmt.Sprintf("https://teams.microsoft.com/api/chatsvc/amer/v1/users/ME/conversations/%s?view=msnp24Equivalent", convID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return ConsumptionHorizonResult{}, err
@@ -136,43 +141,30 @@ func (c *Client) GetConsumptionHorizon(convID string) (ConsumptionHorizonResult,
 		return ConsumptionHorizonResult{}, fmt.Errorf("consumption horizon error %d", resp.StatusCode)
 	}
 	var res struct {
-		ConsumptionHorizons []struct {
-			ID                 string `json:"id"`
-			ConsumptionHorizon string `json:"consumptionHorizon"`
-		} `json:"consumptionHorizons"`
+		Properties struct {
+			ConsumptionHorizon string `json:"consumptionhorizon"`
+		} `json:"properties"`
+		LastMessage struct {
+			ID                  string `json:"id"`
+			OriginalArrivalTime string `json:"originalarrivaltime"`
+			From                string `json:"from"`
+			MessageType         string `json:"messagetype"`
+		} `json:"lastMessage"`
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
 		return ConsumptionHorizonResult{}, err
 	}
 
-	selfMRI := "8:orgid:" + c.SelfID
-	var myLastRead int64
-	var otherLastRead int64
-
-	for _, h := range res.ConsumptionHorizons {
-		parts := strings.SplitN(h.ConsumptionHorizon, ";", 2)
-		if len(parts) == 0 {
-			continue
-		}
-		ts, err := strconv.ParseInt(parts[0], 10, 64)
-		if err != nil {
-			continue
-		}
-		if c.SelfID != "" && (h.ID == selfMRI || h.ID == "8:"+c.SelfID || h.ID == c.SelfID || strings.HasSuffix(h.ID, c.SelfID)) {
-			if ts > myLastRead {
-				myLastRead = ts
-			}
-		} else {
-			if ts > otherLastRead {
-				otherLastRead = ts
-			}
-		}
+	var out ConsumptionHorizonResult
+	out.LastReadTs, _ = strconv.ParseInt(strings.SplitN(res.Properties.ConsumptionHorizon, ";", 2)[0], 10, 64)
+	// shortcut: only the newest message is checked, so an unread message followed
+	// by a system event (rename, member change) reads as read. Fetch recent
+	// messages if that matters.
+	if lm := res.LastMessage; lm.ID != "" && (lm.MessageType == "Text" || strings.HasPrefix(lm.MessageType, "RichText")) {
+		out.LastMessageTs = parseArrivalTime(lm.OriginalArrivalTime, lm.ID).UnixMilli()
+		out.LastMessageFromSelf = c.SelfID != "" && strings.HasSuffix(lm.From, c.SelfID)
 	}
-
-	return ConsumptionHorizonResult{
-		LastReadTs:  myLastRead,
-		ChatVersion: otherLastRead,
-	}, nil
+	return out, nil
 }
 
 type UserSearchResult struct {

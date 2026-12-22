@@ -259,13 +259,16 @@ type Model struct {
 	// File downloads
 	currentFilesDriveID string       // "" = default team drive; otherwise explicit drive ID
 	selectedFiles       map[int]bool // indices marked for multi-download
-	confirmingDownload  bool         // true while the confirmation popup is showing
-	downloadTargets     []graph.DriveItem
-	downloadStatus      string                       // result message
-	downloadStatusID    int                          // increments with each download, prevents an old clear from erasing a new status
-	downloading         bool                         // true while downloading
-	folderCache         map[string][]graph.DriveItem // folder cache: folderID → contents
-	filesRefreshing     bool                         // true while a background files auto-refresh is in flight
+	// dmFilesConvID is the DM conversation m.files was aggregated from, so a
+	// message poll only carries the selection over within the same chat.
+	dmFilesConvID      string
+	confirmingDownload bool // true while the confirmation popup is showing
+	downloadTargets    []graph.DriveItem
+	downloadStatus     string                       // result message
+	downloadStatusID   int                          // increments with each download, prevents an old clear from erasing a new status
+	downloading        bool                         // true while downloading
+	folderCache        map[string][]graph.DriveItem // folder cache: folderID → contents
+	filesRefreshing    bool                         // true while a background files auto-refresh is in flight
 
 	// channelID → teamID map for navigation from notifications
 	channelToTeam map[string]string

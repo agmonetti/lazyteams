@@ -1551,19 +1551,6 @@ func checkUnreadCmd(client *graph.Client, chat graph.Chat) tea.Cmd {
 			}
 		}
 
-		var updateTs int64
-		if chat.LastUpdatedDateTime != "" {
-			if t, err := time.Parse(time.RFC3339Nano, chat.LastUpdatedDateTime); err == nil {
-				updateTs = t.UnixMilli()
-			} else if t, err := time.Parse(time.RFC3339, chat.LastUpdatedDateTime); err == nil {
-				updateTs = t.UnixMilli()
-			}
-		}
-
-		if updateTs == 0 {
-			return nil
-		}
-
 		result, err := client.GetConsumptionHorizon(chat.ID)
 		if err != nil {
 			return nil
@@ -1578,7 +1565,7 @@ func checkUnreadCmd(client *graph.Client, chat graph.Chat) tea.Cmd {
 
 		return unreadStatusMsg{
 			chatID:    chat.ID,
-			hasUnread: updateTs > result.LastReadTs,
+			hasUnread: !result.LastMessageFromSelf && result.LastMessageTs > result.LastReadTs,
 		}
 	}
 }
