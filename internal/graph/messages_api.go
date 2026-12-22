@@ -554,11 +554,16 @@ func textToHTML(text string) string {
 	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
 }
 
-func buildInlineImageHTML(text string, img *AMSImage, dataLen int) string {
-	imgTag := fmt.Sprintf(
-		`<p><img src="%s" itemtype="http://schema.skype.com/AMSImage" itemscope="png" data-loading-state="success" data-inline-image="true" data-file-size="%d" alt="image" id="%s" itemid="%s" href="%s" target-src="%s"></p>`,
+// InlineImageTag returns the <img> element for an uploaded image.
+func InlineImageTag(img *AMSImage, dataLen int) string {
+	return fmt.Sprintf(
+		`<img src="%s" itemtype="http://schema.skype.com/AMSImage" itemscope="png" data-loading-state="success" data-inline-image="true" data-file-size="%d" alt="image" id="%s" itemid="%s" href="%s" target-src="%s">`,
 		img.URL, dataLen, img.ObjectID, img.ObjectID, img.URL, img.URL,
 	)
+}
+
+func buildInlineImageHTML(text string, img *AMSImage, dataLen int) string {
+	imgTag := "<p>" + InlineImageTag(img, dataLen) + "</p>"
 
 	if text == "" || strings.TrimSpace(text) == "" {
 		return imgTag
@@ -864,13 +869,16 @@ func (c *Client) MarkConversationAsRead(conversationID string, lastMsg Message) 
 	return fmt.Errorf("mark as read error %d: %s", resp.StatusCode, string(body))
 }
 
-func (c *Client) EditMessage(channelID, messageID, content string) error {
+func (c *Client) EditMessage(channelID, messageID string, edit EditableMessage) error {
 	credentials := c.Credentials()
 	url := fmt.Sprintf("https://teams.microsoft.com/api/chatsvc/amer/v1/users/ME/conversations/%s/messages/%s", channelID, messageID)
 	payload := map[string]interface{}{
-		"content":     fmt.Sprintf("<p>%s</p>", textToHTML(content)),
+		"content":     edit.html(),
 		"messagetype": "RichText/Html",
 		"contenttype": "Text",
+	}
+	if refs := edit.amsReferences(); len(refs) > 0 {
+		payload["amsreferences"] = refs
 	}
 	bodyBytes, _ := json.Marshal(payload)
 	req, err := http.NewRequest(http.MethodPut, url, bytes.NewBuffer(bodyBytes))

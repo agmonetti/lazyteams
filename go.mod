@@ -13,6 +13,7 @@ require (
 	github.com/mattn/go-runewidth v0.0.27
 	github.com/muesli/termenv v0.16.0
 	github.com/mxschmitt/playwright-go v0.6401.0
+	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 )
 
@@ -45,7 +46,6 @@ require (
 	github.com/yuin/goldmark v1.8.5 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
 	go.mongodb.org/mongo-driver v1.17.9 // indirect
-	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )

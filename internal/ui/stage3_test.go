@@ -62,7 +62,7 @@ func TestStage3PreflightCoversProviderSpecificCommands(t *testing.T) {
 	if msg, ok := addChannelMemberCmd(client, "team", "thread", graph.TeamMember{ID: "user"})().(addChannelMemberMsg); !ok || msg.err == nil {
 		t.Fatal("expected Fabric preflight to stop private-channel membership")
 	}
-	if msg, ok := editMessageCmd(client, "channel", "message", "edit")().(editMessageMsg); !ok || msg.err == nil {
+	if msg, ok := editMessageCmd(client, "channel", "message", graph.EditableMessage{Text: "edit"}, nil)().(editMessageMsg); !ok || msg.err == nil {
 		t.Fatal("expected Web preflight to stop message editing")
 	}
 	if msg := pollNotificationsCmd(client)(); msg != nil {

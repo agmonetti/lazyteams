@@ -89,29 +89,6 @@ func TestReplyCount(t *testing.T) {
 	}
 }
 
-func TestCleanHTMLForEdit(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"paragraph tags", "<p>Hello</p>", "Hello"},
-		{"line break", "<p>a<br>b</p>", "a\nb"},
-		{"entities", "&amp; &lt; &gt; &nbsp;", "& < >"},
-		{"mention", `<p><span itemtype="http://schema.skype.com/Mention" itemid="8:orgid:1">Alice</span></p>`, "@Alice"},
-		{"mixed", `<p>Hi <span itemtype="http://schema.skype.com/Mention">Bob</span><br>bye &amp; ciao</p>`, "Hi @Bob\nbye & ciao"},
-		{"trims surrounding space", "  <p>Hi</p>  ", "Hi"},
-		{"mention with @ in span", `<span itemtype="http://schema.skype.com/Mention">@Bob</span>`, "@Bob"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := cleanHTMLForEdit(tt.in); got != tt.want {
-				t.Errorf("cleanHTMLForEdit(%q) = %q, want %q", tt.in, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestRenderMarkdownWrapsLongURL(t *testing.T) {
 	const url = "https://forms.cloud.microsoft/Pages/ResponsePage.aspx?id=0HlJNB3TV0yLoEka_0rK7X7PrFheVB5IhOuu9wZSryVUMEQwRURFUlc4VlpVVEtKVk9PNzAzNzcwVS4u"
 

@@ -202,3 +202,21 @@ func TestOutgoingMessagesKeepLineBreaks(t *testing.T) {
 		t.Errorf("round trip = %q", got)
 	}
 }
+
+func TestMessageEditKeepsImages(t *testing.T) {
+	img := InlineImageTag(&AMSImage{ObjectID: "0-abc", URL: "https://us-api.asm.skype.com/v1/objects/0-abc/views/imgo"}, 3)
+	e := EditableMessage{Text: "a\nb", Images: []string{img}}
+	if got, want := e.html(), "<p>"+img+"</p><p>a<br>b</p>"; got != want {
+		t.Errorf("html = %q, want %q", got, want)
+	}
+	if refs := e.amsReferences(); len(refs) != 1 || refs[0] != "0-abc" {
+		t.Errorf("amsReferences = %q", refs)
+	}
+	e.ImagesLast = true
+	if got, want := e.html(), "<p>a<br>b</p><p>"+img+"</p>"; got != want {
+		t.Errorf("html = %q, want %q", got, want)
+	}
+	if got := (EditableMessage{Images: []string{img}}).html(); got != "<p>"+img+"</p>" {
+		t.Errorf("image-only html = %q", got)
+	}
+}

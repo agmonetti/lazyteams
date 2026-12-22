@@ -88,6 +88,12 @@ type clipboardImageLoadedMsg struct {
 	ContentType string
 }
 
+type editImageMsg struct {
+	messageID string
+	data      []byte
+	err       error
+}
+
 type clipboardImageErrMsg struct {
 	err error
 }
@@ -313,8 +319,15 @@ type Model struct {
 	// Edit message
 	showEditPopup    bool
 	editInput        textarea.Model
+	editRows         int // wrapped rows the edited text takes
 	editMessageID    string
 	editOriginalBody string
+	editBody         graph.EditableMessage // the message as it was, with the parts kept as is
+	editNewImage     *PendingImage         // clipboard image to add; nil Data while it loads
+	editErr          string
+	editSaving       bool
+	editBlocked      bool // the message cannot be edited as text; only show why
+	shiftEnter       bool // the terminal confirmed it reports Shift+Enter
 
 	// Delete message
 	showDeleteMsgPopup bool
@@ -333,8 +346,7 @@ type Model struct {
 	forceScrollBottom    bool   // true when we should force scroll to bottom on next message load
 
 	// Input for sending messages
-	shiftEnter bool // the terminal confirmed it reports Shift+Enter
-	input      textarea.Model
+	input textarea.Model
 	// inputRows is the number of wrapped rows the composer text takes.
 	inputRows int
 	isTyping  bool
@@ -596,7 +608,7 @@ func New(client *graph.Client, userName string, debug bool) Model {
 	editInput.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	editInput.CharLimit = 4000
 	editInput.SetWidth(60)
-	editInput.SetHeight(5)
+	editInput.SetHeight(1)
 
 	prefs := loadPrefs()
 

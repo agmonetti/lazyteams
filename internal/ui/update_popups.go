@@ -31,14 +31,28 @@ func (m Model) handleDeleteMsgPopup(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 }
 
 func (m Model) handleEditPopup(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+	if m.editSaving || (m.editBlocked && msg.String() != "esc") {
+		return m, nil, true
+	}
 	switch msg.String() {
+	case "ctrl+p":
+		m.editErr = ""
+		m.editNewImage = &PendingImage{ContentType: "image/png"}
+		return m, readEditImageCmd(m.editMessageID), true
 	case "esc":
 		m.showEditPopup = false
 		m.editInput.Reset()
 	case "enter":
 		content := strings.TrimSpace(m.editInput.Value())
-		if content != "" {
-			return m, editMessageCmd(m.client, m.activeConversationID(), m.editMessageID, content), true
+		if m.editNewImage != nil && len(m.editNewImage.Data) == 0 {
+			return m, nil, true // the clipboard image is still loading
+		}
+		if content != "" || len(m.editBody.Images) > 0 || m.editNewImage != nil {
+			m.editSaving = true
+			m.editErr = ""
+			edit := m.editBody
+			edit.Text = content
+			return m, editMessageCmd(m.client, m.activeConversationID(), m.editMessageID, edit, m.editNewImage), true
 		}
 	default:
 		if isNewlineKey(msg) {
@@ -46,6 +60,7 @@ func (m Model) handleEditPopup(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		var cmd tea.Cmd
 		m.editInput, cmd = m.editInput.Update(msg)
+		m.syncEditHeight()
 		return m, cmd, true
 	}
 	return m, nil, true
@@ -304,11 +319,7 @@ func (m Model) handleThreadView(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		if targetMsg != nil && ((m.selfID != "" && strings.HasSuffix(targetMsg.FromUserID, m.selfID)) ||
 			(targetMsg.FromName == "User" || targetMsg.FromName == m.userName)) {
-			m.editMessageID = targetMsg.ID
-			m.editOriginalBody = targetMsg.RawBody
-			m.editInput.SetValue(cleanHTMLForEdit(targetMsg.RawBody))
-			m.editInput.Focus()
-			m.showEditPopup = true
+			m.openEditPopup(*targetMsg)
 		}
 		return m, nil, true
 	case "backspace", "delete":
@@ -355,11 +366,7 @@ func (m Model) handleCursorModeTeams(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) 
 			selected := rootMsgs[m.messageCursor]
 			if (m.selfID != "" && strings.HasSuffix(selected.FromUserID, m.selfID)) ||
 				(selected.FromName == "User" || selected.FromName == m.userName) {
-				m.editMessageID = selected.ID
-				m.editOriginalBody = selected.RawBody
-				m.editInput.SetValue(cleanHTMLForEdit(selected.RawBody))
-				m.editInput.Focus()
-				m.showEditPopup = true
+				m.openEditPopup(selected)
 			}
 		}
 		return m, nil, true
@@ -548,11 +555,7 @@ func (m Model) handleCursorModeDMs(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			selected := validMsgs[m.messageCursor]
 			if (m.selfID != "" && strings.HasSuffix(selected.FromUserID, m.selfID)) ||
 				(selected.FromName == "User" || selected.FromName == m.userName) {
-				m.editMessageID = selected.ID
-				m.editOriginalBody = selected.RawBody
-				m.editInput.SetValue(cleanHTMLForEdit(selected.RawBody))
-				m.editInput.Focus()
-				m.showEditPopup = true
+				m.openEditPopup(selected)
 			}
 		}
 		return m, nil, true

@@ -628,14 +628,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.input.Placeholder = composerPlaceholder("Shift+Enter")
 		return m, nil
 
+	case editImageMsg:
+		if !m.showEditPopup || msg.messageID != m.editMessageID || m.editNewImage == nil {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.editNewImage = nil
+			m.editErr = "Clipboard image error: " + msg.err.Error()
+			return m, nil
+		}
+		m.editNewImage = &PendingImage{Data: msg.data, ContentType: "image/png"}
+		return m, nil
+
 	case editMessageMsg:
+		m.editSaving = false
+		if msg.err != nil {
+			// Keep the popup open so the text and image are not lost.
+			m.editErr = msg.err.Error()
+			return m, nil
+		}
 		m.showEditPopup = false
 		m.editInput.Reset()
-		if msg.err != nil {
-			m.downloadStatus = fmt.Sprintf("✗ %v", msg.err)
-			m.downloadStatusID++
-			return m, clearStatusAfter(m.downloadStatusID)
-		}
+		m.editNewImage = nil
 		m.messagesBackwardLink = ""
 		m.loadingMore = false
 		return m, loadMessagesCmd(m.client, "", m.activeConversationID(), 200)
