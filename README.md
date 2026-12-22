@@ -147,17 +147,7 @@ go build -o lazyteams-auth ./cmd/auth-helper/
 
 Press <kbd>?</kbd> anywhere inside the application to open the interactive keyboard shortcuts cheat sheet.
 
-### New lines in messages
-
-<kbd>Ctrl</kbd>+<kbd>J</kbd> inserts a line break in every terminal. <kbd>Shift</kbd>+<kbd>Enter</kbd> also works where the terminal can tell it apart from <kbd>Enter</kbd>; when it cannot, it **sends the message**. The input shows the key to use.
-
-| Terminal | <kbd>Shift</kbd>+<kbd>Enter</kbd> |
-| :--- | :--- |
-| kitty, Alacritty, Konsole, xterm | Yes |
-| Other terminals with the kitty keyboard protocol (Ghostty, foot, ...) | Expected, not tested |
-| Windows | Expected in a local session, not tested; not over SSH |
-| GNOME Terminal, Xfce Terminal and other VTE terminals | No, use <kbd>Ctrl</kbd>+<kbd>J</kbd> |
-| tmux | Only with `set -g extended-keys on` and an outer terminal that tmux knows supports it |
+To insert a line break while writing, use <kbd>Ctrl</kbd>+<kbd>J</kbd>. <kbd>Shift</kbd>+<kbd>Enter</kbd> depends on the terminal; see [terminal support](https://lazyteams.agmonetti.workers.dev/keybindings.html#new-lines).
 
 
 ---
