@@ -235,11 +235,11 @@ NOTES:
 		model = model.WithUpdateResult(nil)
 	}
 	defer model.Close()
-	p := tea.NewProgram(
-		model,
+	options := append([]tea.ProgramOption{
 		tea.WithAltScreen(),
 		tea.WithMouseCellMotion(),
-	)
+	}, ui.ProgramOptions()...)
+	p := tea.NewProgram(model, options...)
 	finalModel, err := p.Run()
 	if err := handleProgramExit(finalModel, err); err != nil {
 		model.Close()

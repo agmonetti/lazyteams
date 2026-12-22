@@ -94,7 +94,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			panelOuterHeight = 2
 		}
 		leftInnerHeight := panelOuterHeight - 2
-		rightInnerHeight := panelOuterHeight - 2
 
 		var mobileInnerWidth int
 		if m.mobileMode {
@@ -107,9 +106,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.input.SetWidth(rightInnerWidth - 2)
 		}
-
-		// Max height for textarea to prevent it from covering the whole screen
-		m.input.MaxHeight = rightInnerHeight / 3
 
 		if !m.ready {
 			if m.mobileMode {
@@ -146,9 +142,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					msgsToRender = m.filterMessages(m.messages, m.searchQuery)
 				}
 				if m.workspace == WorkspaceDMs {
-					content = formatMessagesDM(msgsToRender, rightInnerWidth, m.userName, m.selfID, m.messageCursor, m.cursorMode, m.activeSearchCursor())
+					content = formatMessagesDM(msgsToRender, m.viewport.Width, m.userName, m.selfID, m.messageCursor, m.cursorMode, m.activeSearchCursor())
 				} else {
-					content = formatMessagesWithCursor(msgsToRender, rightInnerWidth, m.messageCursor, m.cursorMode, m.activeSearchCursor())
+					content = formatMessagesWithCursor(msgsToRender, m.viewport.Width, m.messageCursor, m.cursorMode, m.activeSearchCursor())
 				}
 				m.viewport.SetContent(content)
 			} else if m.viewMode == ModeFiles && !m.previewing {

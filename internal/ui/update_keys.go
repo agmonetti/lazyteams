@@ -342,7 +342,6 @@ func (m Model) handleMainSwitch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.input.SetWidth(rightInnerWidth - 2)
 		}
 		m.leftVp.Height = leftInnerHeight
-		m.input.MaxHeight = leftInnerHeight / 3
 		m.recalculateViewportHeight()
 		if m.viewMode == ModeFiles && !m.previewing {
 			ensureSelectedFileVisible(&m)

@@ -16,25 +16,16 @@ import (
 
 var trailingSpaceWithAnsi = regexp.MustCompile(`(\x1b\[[0-9;]*m|[ \t\r])+$`)
 
-func getOptimalWrapWidth(raw string, maxW int) int {
-	lines := strings.Split(raw, "\n")
-	max := 0
-	for _, l := range lines {
-		w := lipgloss.Width(l)
-		if w > max {
-			max = w
-		}
-	}
-	if max >= maxW {
-		return maxW
-	}
-	return 0
-}
+var (
+	paragraphBreak = regexp.MustCompile(`(?i)</p>\s*<p>`)
+	lineBreak      = regexp.MustCompile(`(?i)<br\s*/?>`)
+)
 
 func cleanHTMLForEdit(content string) string {
+	content = paragraphBreak.ReplaceAllString(content, "\n")
 	content = strings.ReplaceAll(content, "<p>", "")
 	content = strings.ReplaceAll(content, "</p>", "")
-	content = strings.ReplaceAll(content, "<br>", "\n")
+	content = lineBreak.ReplaceAllString(content, "\n")
 	content = strings.ReplaceAll(content, "&nbsp;", " ")
 	content = strings.ReplaceAll(content, "&amp;", "&")
 	content = strings.ReplaceAll(content, "&lt;", "<")
@@ -402,6 +393,35 @@ func formatMessagesWithCursor(messages []graph.Message, width, cursor int, curso
 	return content
 }
 
+// dmBodyWidth is the maximum width of a DM message, whoever sent it: a bit over
+// half the panel, or more when the panel is too narrow for that to read well.
+func dmBodyWidth(panelW int) int {
+	return min(panelW-2, max(panelW*3/5, 40))
+}
+
+// renderDMBody renders a DM message wrapped to width, as left-aligned lines
+// without trailing padding. Line breaks written by the sender are kept.
+func renderDMBody(msg graph.Message, width int) string {
+	if msg.Deleted {
+		return systemEventStyle.Render("This message has been deleted.")
+	}
+	imgStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Italic(true)
+	lines := strings.Split(renderMarkdown(strings.TrimSpace(msg.Body), width), "\n")
+	for i, line := range lines {
+		line = trailingSpaceWithAnsi.ReplaceAllString(line, "")
+		plain := ansiToken.ReplaceAllString(line, "")
+		if text := strings.TrimSpace(plain); text == "[Attached Image]" {
+			line = plain[:strings.Index(plain, text)] + imgStyle.Render(text)
+		} else if strings.Contains(line, "\x1b[") {
+			// The reset was trimmed with the trailing space; without it the
+			// style leaks into the following lines.
+			line += "\x1b[0m"
+		}
+		lines[i] = line
+	}
+	return strings.Join(lines, "\n")
+}
+
 func formatMessagesDM(messages []graph.Message, width int, selfName, selfID string, cursor int, cursorMode bool, searchCursor int) string {
 	var content string
 	var lastDate string
@@ -409,6 +429,7 @@ func formatMessagesDM(messages []graph.Message, width int, selfName, selfID stri
 	if actualW < 10 {
 		actualW = 10
 	}
+	bodyW := dmBodyWidth(actualW)
 	todayStr := time.Now().Format("02/01/2006")
 
 	validMsgs := validDMMessages(messages)
@@ -444,7 +465,6 @@ func formatMessagesDM(messages []graph.Message, width int, selfName, selfID stri
 		}
 
 		timeStr := msg.CreatedAt.Local().Format("02/01 15:04")
-		body := strings.TrimSpace(msg.Body)
 		isSelf := msg.FromName == "User" || msg.FromName == selfName ||
 			(selfID != "" && strings.HasSuffix(msg.FromUserID, selfID))
 
@@ -452,45 +472,11 @@ func formatMessagesDM(messages []graph.Message, width int, selfName, selfID stri
 			tsRaw := metaStyle.Render(timeStr)
 			timestamp := lipgloss.PlaceHorizontal(actualW-2, lipgloss.Right, tsRaw)
 
-			var wrapped string
-			if msg.Deleted {
-				wrapped = systemEventStyle.Render("This message has been deleted.")
-			} else {
-				rawBody := strings.TrimSpace(body)
-
-				if strings.Contains(rawBody, "[Attached Image]") {
-					imgStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Italic(true)
-					var renderedLines []string
-					for _, line := range strings.Split(rawBody, "\n") {
-						line = strings.TrimSpace(line)
-						if line == "[Attached Image]" {
-							renderedLines = append(renderedLines, imgStyle.Render(line))
-						} else if line != "" {
-							renderedLines = append(renderedLines, line)
-						}
-					}
-					wrapped = strings.Join(renderedLines, "\n")
-				} else {
-					maxW := actualW * 2 / 3
-					optW := getOptimalWrapWidth(rawBody, maxW)
-					wrapped = renderMarkdown(rawBody, optW)
-					var cleanLines []string
-					for _, l := range strings.Split(wrapped, "\n") {
-						cleanLines = append(cleanLines, trailingSpaceWithAnsi.ReplaceAllString(l, ""))
-					}
-					wrapped = strings.Join(cleanLines, "\n")
-				}
-			}
-
-			// Align each line independently to the right
-			var placedLines []string
-			for _, l := range strings.Split(wrapped, "\n") {
-				if strings.TrimSpace(l) == "" {
-					continue
-				}
-				placedLines = append(placedLines, "  "+lipgloss.PlaceHorizontal(actualW-2, lipgloss.Right, l))
-			}
-			placedBlock := strings.Join(placedLines, "\n")
+			// Place the message as one block against the right edge, keeping its
+			// lines left-aligned with each other.
+			block := renderDMBody(msg, bodyW)
+			pad := strings.Repeat(" ", max(0, actualW-lipgloss.Width(block)))
+			placedBlock := pad + strings.ReplaceAll(block, "\n", "\n"+pad)
 
 			content += fmt.Sprintf("%s%s\n%s\n", cursorStr, timestamp, placedBlock)
 			if len(msg.Reactions) > 0 {
@@ -512,28 +498,7 @@ func formatMessagesDM(messages []graph.Message, width int, selfName, selfID stri
 			tsRaw := metaStyle.Render(timeStr)
 			header := fmt.Sprintf("%s %s:", tsRaw, sender)
 
-			var wrapped string
-			if msg.Deleted {
-				wrapped = systemEventStyle.Render("This message has been deleted.")
-			} else {
-				rawBody := strings.TrimSpace(body)
-				if strings.Contains(rawBody, "[Attached Image]") {
-					imgStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Italic(true)
-					var renderedLines []string
-					for _, line := range strings.Split(rawBody, "\n") {
-						line = strings.TrimSpace(line)
-						if line == "[Attached Image]" {
-							renderedLines = append(renderedLines, imgStyle.Render(line))
-						} else if line != "" {
-							renderedLines = append(renderedLines, line)
-						}
-					}
-					wrapped = strings.Join(renderedLines, "\n")
-				} else {
-					wrapped = renderMarkdown(rawBody, actualW)
-				}
-			}
-
+			wrapped := renderDMBody(msg, bodyW)
 			content += fmt.Sprintf("%s%s\n  %s\n", cursorStr, header, strings.ReplaceAll(wrapped, "\n", "\n  "))
 
 			if len(msg.Reactions) > 0 {

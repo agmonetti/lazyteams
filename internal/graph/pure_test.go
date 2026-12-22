@@ -190,3 +190,15 @@ func idsOf(msgs []Message) []string {
 	}
 	return ids
 }
+
+func TestOutgoingMessagesKeepLineBreaks(t *testing.T) {
+	if got, want := textToHTML("a <b>\nc"), "a &lt;b&gt;<br>c"; got != want {
+		t.Errorf("textToHTML = %q, want %q", got, want)
+	}
+	if got, _ := BuildMentionContent("a\nb", nil); got != "<p>a<br>b</p>" {
+		t.Errorf("BuildMentionContent = %q", got)
+	}
+	if got := cleanHTML("<p>" + textToHTML("a\nb") + "</p>"); strings.TrimSpace(got) != "a\nb" {
+		t.Errorf("round trip = %q", got)
+	}
+}

@@ -89,29 +89,6 @@ func TestReplyCount(t *testing.T) {
 	}
 }
 
-func TestGetOptimalWrapWidth(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-		maxW int
-		want int
-	}{
-		{"all narrow", "short line", 40, 0},
-		{"multiline narrow", "a\nbb\nccc", 40, 0},
-		{"single line wider than max", strings.Repeat("x", 60), 30, 30},
-		{"widest line matches max", strings.Repeat("x", 30), 30, 30},
-		{"multiline with one wide line", "hello\n" + strings.Repeat("x", 50), 20, 20},
-		{"empty", "", 40, 0},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := getOptimalWrapWidth(tt.raw, tt.maxW); got != tt.want {
-				t.Errorf("getOptimalWrapWidth(%q, %d) = %d, want %d", tt.raw, tt.maxW, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestCleanHTMLForEdit(t *testing.T) {
 	tests := []struct {
 		name string

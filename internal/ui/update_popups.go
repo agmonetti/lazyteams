@@ -41,6 +41,9 @@ func (m Model) handleEditPopup(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			return m, editMessageCmd(m.client, m.activeConversationID(), m.editMessageID, content), true
 		}
 	default:
+		if isNewlineKey(msg) {
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		}
 		var cmd tea.Cmd
 		m.editInput, cmd = m.editInput.Update(msg)
 		return m, cmd, true
@@ -139,7 +142,7 @@ func (m Model) handleThreadView(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 				m.mentionCursor = 0
 				if m.ready {
 					rightInnerHeight := m.height - 6 - 2
-					inputHeight := strings.Count(m.input.View(), "\n") + 1
+					inputHeight := m.syncInputHeight()
 					m.threadViewport.Height = rightInnerHeight - 10 - inputHeight
 				}
 				return m, nil, true
@@ -147,7 +150,7 @@ func (m Model) handleThreadView(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 				m.showMentionPopup = false
 				if m.ready {
 					rightInnerHeight := m.height - 6 - 2
-					inputHeight := strings.Count(m.input.View(), "\n") + 1
+					inputHeight := m.syncInputHeight()
 					m.threadViewport.Height = rightInnerHeight - 10 - inputHeight
 				}
 				return m, nil, true
@@ -182,6 +185,9 @@ func (m Model) handleThreadView(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			}
 			return m, nil, true
 		default:
+			if isNewlineKey(msg) {
+				msg = tea.KeyMsg{Type: tea.KeyEnter}
+			}
 			var cmd tea.Cmd
 			m.input, cmd = m.input.Update(msg)
 
@@ -222,7 +228,7 @@ func (m Model) handleThreadView(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 
 			if m.ready {
 				rightInnerHeight := m.height - 6 - 2
-				inputHeight := strings.Count(m.input.View(), "\n") + 1
+				inputHeight := m.syncInputHeight()
 
 				popupHeight := 0
 				if m.showMentionPopup && len(m.mentionSuggestions) > 0 {
@@ -250,7 +256,7 @@ func (m Model) handleThreadView(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.input.Focus()
 		if m.ready {
 			rightInnerHeight := m.height - 6 - 2
-			inputHeight := strings.Count(m.input.View(), "\n") + 1
+			inputHeight := m.syncInputHeight()
 			m.threadViewport.Height = rightInnerHeight - 10 - inputHeight
 		}
 		return m, nil, true

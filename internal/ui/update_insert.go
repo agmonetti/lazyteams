@@ -101,7 +101,7 @@ func (m Model) handleInsertMode(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			m.recalculateViewportHeight()
 			return m, nil, true
 		case "enter": // Send message
-			v := m.input.Value()
+			v := strings.TrimSpace(m.input.Value())
 
 			if (v != "" || len(m.pendingImages) > 0) && m.activeConversationID() != "" {
 				pending := append([]PendingImage(nil), m.pendingImages...)
@@ -138,10 +138,15 @@ func (m Model) handleInsertMode(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 					replyTo,
 				), true
 			}
+			// Nothing to send: do not let the textarea insert a line break.
+			return m, nil, true
 		}
 	}
 
 	// Pass all other keys to the input
+	if key, ok := msg.(tea.KeyMsg); ok && isNewlineKey(key) {
+		msg = tea.KeyMsg{Type: tea.KeyEnter}
+	}
 	m.input, cmd = m.input.Update(msg)
 	cmds = append(cmds, cmd)
 

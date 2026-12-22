@@ -702,7 +702,7 @@ func (m *Model) recalculateViewportHeight() {
 	}
 	rightInnerHeight := panelOuterHeight - 2
 
-	inputHeight := strings.Count(m.input.View(), "\n") + 1
+	inputHeight := m.syncInputHeight()
 
 	popupHeight := 0
 	if m.showMentionPopup && len(m.mentionSuggestions) > 0 {
@@ -751,7 +751,12 @@ func (m *Model) recalculateViewportHeight() {
 	if newVpHeight < 5 {
 		newVpHeight = 5
 	}
+	// Keep the latest message visible when the composer changes height.
+	stickToBottom := m.viewMode == ModeChat && m.viewport.AtBottom()
 	m.viewport.Height = newVpHeight
+	if stickToBottom {
+		m.viewport.GotoBottom()
+	}
 	m.threadViewport.Height = newVpHeight - 6
 
 	// Recalculate width according to active mode

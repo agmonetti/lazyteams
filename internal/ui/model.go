@@ -312,7 +312,7 @@ type Model struct {
 
 	// Edit message
 	showEditPopup    bool
-	editInput        textinput.Model
+	editInput        textarea.Model
 	editMessageID    string
 	editOriginalBody string
 
@@ -333,8 +333,10 @@ type Model struct {
 	forceScrollBottom    bool   // true when we should force scroll to bottom on next message load
 
 	// Input for sending messages
-	input    textarea.Model
-	isTyping bool
+	input textarea.Model
+	// inputRows is the number of wrapped rows the composer text takes.
+	inputRows int
+	isTyping  bool
 
 	// Pending clipboard images (not uploaded yet)
 	pendingImages []PendingImage
@@ -544,7 +546,7 @@ type Model struct {
 
 func New(client *graph.Client, userName string, debug bool) Model {
 	ta := textarea.New()
-	ta.Placeholder = "Type a message... (Esc to cancel, Enter to send, Ctrl+P to paste image)"
+	ta.Placeholder = "Type a message... (Enter to send, Shift+Enter for new line, Esc to cancel, Ctrl+P to paste image)"
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 4000
 	ta.SetWidth(50)
@@ -588,9 +590,12 @@ func New(client *graph.Client, userName string, debug bool) Model {
 	searchInput.CharLimit = 64
 	searchInput.Width = 40
 
-	editInput := textinput.New()
+	editInput := textarea.New()
+	editInput.ShowLineNumbers = false
+	editInput.FocusedStyle.CursorLine = lipgloss.NewStyle()
 	editInput.CharLimit = 4000
-	editInput.Width = 60
+	editInput.SetWidth(60)
+	editInput.SetHeight(5)
 
 	prefs := loadPrefs()
 
@@ -724,6 +729,7 @@ func (m *Model) restoreFailedDraft() {
 	m.showThread = draft.threadReply || m.showThread
 	m.input.Focus()
 	m.failedDraft = nil
+	m.recalculateViewportHeight()
 }
 
 func (m Model) activeConversationID() string {
