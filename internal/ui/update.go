@@ -138,8 +138,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.recalculateViewportHeight()
 
 		// Re-wrap existing content with the new width
-		if m.ready && len(m.messages) > 0 {
-			if m.viewMode == ModeChat {
+		if m.ready {
+			if m.viewMode == ModeChat && len(m.messages) > 0 {
 				var content string
 				msgsToRender := m.messages
 				if m.searchQuery != "" {
@@ -151,8 +151,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					content = formatMessagesWithCursor(msgsToRender, rightInnerWidth, m.messageCursor, m.cursorMode, m.activeSearchCursor())
 				}
 				m.viewport.SetContent(content)
-			} else if m.viewMode == ModeFiles {
+			} else if m.viewMode == ModeFiles && !m.previewing {
 				m.viewport.SetContent(renderFilesContent(&m))
+				ensureSelectedFileVisible(&m)
 			}
 		}
 
@@ -557,7 +558,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loading = false
 			if m.viewMode == ModeFiles {
 				m.files = teams.AggregateChatAttachments(m.messages)
+				m.dmFilesConvID = m.loadedConvID
 				m.selectedFile = 0
+				m.selectedFiles = make(map[int]bool)
 				m.viewport.SetContent(renderFilesContent(&m) + "\n\n(partial load due to network error)")
 			} else {
 				var partial string
@@ -1074,8 +1077,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case clearDownloadStatusMsg:
 		if msg.id == m.downloadStatusID {
 			m.downloadStatus = ""
-			if m.viewMode == ModeFiles {
+			if m.viewMode == ModeFiles && !m.previewing {
 				m.viewport.SetContent(renderFilesContent(&m))
+				ensureSelectedFileVisible(&m)
 			} else if m.viewMode == ModeInfo && m.channelInfo != nil {
 				m.viewport.SetContent(renderInfoContent(&m))
 			}
